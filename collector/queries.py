@@ -14,7 +14,9 @@ REVIEW_FIELDS = "databaseId state submittedAt body author { login __typename } c
 CONTEXT_FIELDS = "__typename ... on CheckRun { databaseId name status conclusion startedAt } ... on StatusContext { context state createdAt }"
 
 REVIEW_FRAGMENT = f"fragment reviewNode on PullRequestReview {{ {REVIEW_FIELDS} }}"
-CONTEXT_FRAGMENT = f"fragment contextNode on CheckRunOrStatusContext {{ {CONTEXT_FIELDS} }}"
+# The check contexts are spread inline in every document: their union type
+# has been renamed between API versions (CheckRunOrStatusContext is gone),
+# and naming a type the schema does not know fails the whole query.
 
 DETAIL_FRAGMENT = f"""
 fragment pr on PullRequest {{
@@ -87,9 +89,10 @@ REVIEWS_BEFORE = OVERFLOW_HEAD + "reviews(last: 100, before: $cursor) { pageInfo
 FILES_AFTER = OVERFLOW_HEAD + "files(first: 100, after: $cursor) { totalCount pageInfo { hasNextPage endCursor } nodes { path } }" + OVERFLOW_TAIL
 CONTEXTS_AFTER = (
     OVERFLOW_HEAD
-    + "statusCheckRollup { contexts(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { ...contextNode } } }"
+    + "statusCheckRollup { contexts(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { "
+    + CONTEXT_FIELDS
+    + " } } }"
     + OVERFLOW_TAIL
-    + CONTEXT_FRAGMENT
 )
 
 

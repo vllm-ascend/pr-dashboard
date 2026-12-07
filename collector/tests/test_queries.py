@@ -38,6 +38,20 @@ class DocumentTest(unittest.TestCase):
         ):
             self.assertIn(field, queries.DETAIL_FRAGMENT, field)
 
+    def test_a_later_page_asks_for_the_same_fields_as_the_first_one(self):
+        self.assertIn("nodes { " + queries.CONTEXT_FIELDS + " }", queries.DETAIL_FRAGMENT)
+        self.assertIn("nodes { " + queries.CONTEXT_FIELDS + " }", queries.CONTEXTS_AFTER)
+        self.assertIn("nodes { ...reviewNode }", queries.REVIEWS_BEFORE)
+        self.assertIn(queries.REVIEW_FIELDS, queries.REVIEW_FRAGMENT)
+
+    def test_the_check_context_union_is_never_named(self):
+        # A fragment declared on CheckRunOrStatusContext made GitHub reject
+        # every second page of check contexts with "No such type": the union
+        # was renamed between API versions. Only its member types are named.
+        for name, text in vars(queries).items():
+            if name.isupper() and isinstance(text, str):
+                self.assertNotIn("CheckRunOrStatusContext", text, name)
+
 
 if __name__ == "__main__":
     unittest.main()
