@@ -74,7 +74,7 @@ class CompleteTest(unittest.TestCase):
             ("reviews", 7): {"pageInfo": {"hasPreviousPage": False, "startCursor": None}, "nodes": [review_node("b", "CHANGES_REQUESTED", 3 * DAY)]},
             ("contexts", 7): {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [run("ci-gate", conclusion="FAILURE", database_id=9)]},
         })
-        record = fetch._complete(client, node, NOW)
+        record = fetch._complete(client, node)
         self.assertEqual(len(record["files"]), 130)
         self.assertEqual([r[0] for r in record["reviews"]], ["a", "b"])
         self.assertEqual(record["gate"]["conclusion"], "FAILURE")
@@ -86,7 +86,7 @@ class CompleteTest(unittest.TestCase):
 
     def test_githubs_review_verdict_and_open_threads_are_kept(self):
         node = pr_node(7, reviewDecision="REVIEW_REQUIRED", reviewThreads={"nodes": [{"isResolved": True}, {"isResolved": False}, {"isResolved": False}]})
-        record = fetch._complete(CannedClient(), node, NOW)
+        record = fetch._complete(CannedClient(), node)
         self.assertEqual((record["decision"], record["unresolved"]), ("REVIEW_REQUIRED", 2))
 
     def test_a_history_cut_short_by_the_page_limit_is_flagged(self):
@@ -97,7 +97,7 @@ class CompleteTest(unittest.TestCase):
             node["reviews"]["pageInfo"] = {"hasPreviousPage": True, "startCursor": "s1"}
             never_ends = {"pageInfo": {"hasPreviousPage": True, "startCursor": "s0"}, "nodes": [review_node("b", "COMMENTED", 50 * DAY)]}
             client = CannedClient(pages={("reviews", 7): never_ends})
-            self.assertFalse(fetch._complete(client, node, NOW)["full"])
+            self.assertFalse(fetch._complete(client, node)["full"])
         finally:
             fetch.MAX_REVIEW_PAGES = old_limit
 
@@ -115,7 +115,7 @@ class FetchDetailsTest(unittest.TestCase):
         old_batch = fetch.DETAIL_BATCH_SIZE
         fetch.DETAIL_BATCH_SIZE = 8
         try:
-            records, failed, exhausted = fetch.fetch_details(client, list(range(1, 9)), NOW, quiet)
+            records, failed, exhausted = fetch.fetch_details(client, list(range(1, 9)), quiet)
         finally:
             fetch.DETAIL_BATCH_SIZE = old_batch
         self.assertEqual(sorted(records), list(range(1, 9)))
@@ -138,7 +138,7 @@ class FetchDetailsTest(unittest.TestCase):
             return original(url, payload)
 
         client._send = stubborn
-        records, failed, exhausted = fetch.fetch_details(client, [1, 2, 3], NOW, quiet)
+        records, failed, exhausted = fetch.fetch_details(client, [1, 2, 3], quiet)
         self.assertEqual(sorted(records), [1, 3])
         self.assertIn("timed out", failed[2])
         self.assertFalse(exhausted)
@@ -162,7 +162,7 @@ class FetchDetailsTest(unittest.TestCase):
             with self.subTest(shape):
                 client = CannedClient(nodes={7: node, 8: pr_node(8)}, pages={("contexts", 7): later})
                 client.mangle = lambda query, body: rewrite(body) if "after: $cursor" in query else None
-                records, failed, exhausted = fetch.fetch_details(client, [7, 8], NOW, quiet)
+                records, failed, exhausted = fetch.fetch_details(client, [7, 8], quiet)
                 self.assertEqual(sorted(records), [8])
                 self.assertIn("timed out", failed[7])
                 self.assertFalse(exhausted)
@@ -171,14 +171,14 @@ class FetchDetailsTest(unittest.TestCase):
         client = CannedClient(nodes={n: pr_node(n) for n in range(50)})
         client.reserve_points = 150
         client.rate["remaining"] = 151
-        records, failed, exhausted = fetch.fetch_details(client, list(range(50)), NOW, quiet)
+        records, failed, exhausted = fetch.fetch_details(client, list(range(50)), quiet)
         self.assertEqual(len(records), 40)
         self.assertEqual(failed, {})
         self.assertTrue(exhausted)
 
     def test_prs_github_does_not_return_are_failures(self):
         client = CannedClient(nodes={1: pr_node(1)})
-        records, failed, exhausted = fetch.fetch_details(client, [1, 2], NOW, quiet)
+        records, failed, exhausted = fetch.fetch_details(client, [1, 2], quiet)
         self.assertEqual(list(records), [1])
         self.assertEqual(list(failed), [2])
 
@@ -236,7 +236,7 @@ class ScanTest(unittest.TestCase):
             [self.closed_node(3), self.closed_node(4), self.closed_node(5, updated_ago=100 * DAY)],
         ]
         client = CannedClient(closed_pages=pages)
-        fresh, exhausted = fetch.scan_closed(client, {1: ago(DAY), 3: ago(DAY)}, horizon, NOW, quiet)
+        fresh, exhausted = fetch.scan_closed(client, {1: ago(DAY), 3: ago(DAY)}, horizon, quiet)
         self.assertEqual([record["n"] for record in fresh], [2, 4])
         self.assertFalse(exhausted)
         self.assertEqual(fresh[0]["full"], True)
@@ -245,7 +245,7 @@ class ScanTest(unittest.TestCase):
     def test_a_page_that_times_out_is_asked_for_in_smaller_pieces(self):
         horizon = NOW - 91 * DAY
         client = CannedClient(closed_pages=[[self.closed_node(1)], [self.closed_node(2), self.closed_node(3)]], slow_closed_sizes=(100, 50))
-        fresh, stopped_early = fetch.scan_closed(client, {}, horizon, NOW, quiet)
+        fresh, stopped_early = fetch.scan_closed(client, {}, horizon, quiet)
         self.assertEqual([record["n"] for record in fresh], [1, 2, 3])
         self.assertFalse(stopped_early)
         # 100 fails, 50 fails, 25 works; the smaller page size is kept for the rest of the scan.
@@ -255,7 +255,7 @@ class ScanTest(unittest.TestCase):
     def test_closed_scan_gives_up_after_the_smallest_page_fails(self):
         horizon = NOW - 91 * DAY
         client = CannedClient(closed_pages=[[self.closed_node(1)]], slow_closed_sizes=(100, 50, 25, 10))
-        fresh, stopped_early = fetch.scan_closed(client, {}, horizon, NOW, quiet)
+        fresh, stopped_early = fetch.scan_closed(client, {}, horizon, quiet)
         self.assertEqual((fresh, stopped_early), ([], True))
         self.assertEqual(len(client.queries), len(fetch.CLOSED_PAGE_SIZES))
 
@@ -264,14 +264,14 @@ class ScanTest(unittest.TestCase):
         node = self.closed_node(1, reviews=[review_node("a", "COMMENTED", DAY)])
         node["reviews"]["pageInfo"] = {"hasPreviousPage": True, "startCursor": "s"}
         client = CannedClient(pages_error=TransientError("HTTP 504"))
-        record = fetch.normalise_closed(client, node, horizon, NOW)
+        record = fetch.normalise_closed(client, node, horizon)
         self.assertEqual([r[0] for r in record["reviews"]], ["a"])
         self.assertFalse(record["full"])
 
     def test_closed_scan_stops_at_a_page_that_did_not_change(self):
         horizon = NOW - 91 * DAY
         client = CannedClient(closed_pages=[[self.closed_node(1)], [self.closed_node(2)]])
-        fresh, _ = fetch.scan_closed(client, {1: ago(DAY)}, horizon, NOW, quiet)
+        fresh, _ = fetch.scan_closed(client, {1: ago(DAY)}, horizon, quiet)
         self.assertEqual(fresh, [])
         self.assertEqual(len(client.closed_pages), 1)
 
@@ -280,7 +280,7 @@ class ScanTest(unittest.TestCase):
         node = self.closed_node(1, reviews=[review_node("a", "COMMENTED", 100 * DAY)])
         node["reviews"]["pageInfo"] = {"hasPreviousPage": True, "startCursor": "s"}
         client = CannedClient()
-        record = fetch.normalise_closed(client, node, horizon, NOW)
+        record = fetch.normalise_closed(client, node, horizon)
         self.assertEqual(len(record["reviews"]), 1)
         self.assertEqual(len(client.queries), 0)
 

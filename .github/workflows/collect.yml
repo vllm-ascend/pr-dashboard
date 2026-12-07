@@ -43,7 +43,13 @@ jobs:
         run: |
           set -euo pipefail
           if git fetch origin data --depth=1 2>/dev/null; then
-            git archive FETCH_HEAD state | tar -x -C "$GITHUB_WORKSPACE"
+            if git ls-tree --name-only FETCH_HEAD state | grep -q .; then
+              git archive FETCH_HEAD state | tar -x -C "$GITHUB_WORKSPACE"
+            else
+              # A state pushed by the first version of this workflow, with its files at the root of the branch.
+              mkdir -p state
+              git archive FETCH_HEAD | tar -x -C state
+            fi
           else
             echo "No data branch yet: this is a cold start."
           fi
@@ -55,7 +61,9 @@ jobs:
         run: python3 -m collector.collect --state state --out site/data
 
       # Also after a failed or timed-out Collect: the next run would otherwise
-      # start cold again and read everything a second time.
+      # start cold again and read everything a second time. The branch is one
+      # commit that every run replaces; the previous state was fetched above,
+      # so the push carries only the files that changed since.
       - name: Keep the state for the next run
         if: ${{ !cancelled() }}
         env:
@@ -66,18 +74,14 @@ jobs:
             echo "Nothing was read yet."
             exit 0
           fi
-          cd state
-          git init -q -b data .
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A -- . ':!*.tmp'
-          if git diff --cached --quiet; then
-            echo "The state did not change."
-            exit 0
-          fi
-          git commit -q -m "State after run ${GITHUB_RUN_ID}"
+          # A tree with nothing but state/, built beside the checked-out index.
+          export GIT_INDEX_FILE="$RUNNER_TEMP/state.index"
+          rm -f "$GIT_INDEX_FILE"
+          git add -A -f -- state ':!:*.tmp'
+          tree=$(git write-tree)
+          commit=$(git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit-tree "$tree" -m "State after run ${GITHUB_RUN_ID}")
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 --wrap=0)
-          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic ${auth}" push --force "https://github.com/${GITHUB_REPOSITORY}.git" data:data
+          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic ${auth}" push --force origin "$commit:refs/heads/data"
 
       # The deploy job runs on another runner: the site travels there as this
       # artifact, which the deployment finds by its name in this run.

@@ -57,8 +57,9 @@ run-selected-tests 都没有失败，并且 PR 没有 `ready-precise` / `main2ma
 GitHub API ──采集器──> state（data 分支）──> site/data/*.json ──> GitHub Pages
 ```
 
-- `collector/`：只用 Python 标准库。每次运行先轻量扫一遍全部 open PR，再按需读明细，
-  最后补读最近有更新的已关闭 PR。读过的内容保存在 `data` 分支上，每次运行整体重写为一个提交。
+- `collector/`：只用 Python 标准库。每次运行先轻量扫一遍全部 open PR，再读计入的 PR 的明细，
+  最后补读有更新的已关闭 PR。读过的内容保存在 `data` 分支上，每个 PR 一个小文件，每轮只改有变化的那些，
+  分支始终是一个提交、每轮整体替换，所以每轮只给仓库增加几百 KB。
 - `.github/workflows/collect.yml`：定时（每小时）、手动，或 `main` 上影响页面和采集器的改动触发采集，然后发布。
 - `site/`：静态页面，只读取两个 JSON，没有后端。
 

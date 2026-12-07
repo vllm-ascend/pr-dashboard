@@ -35,11 +35,14 @@ DEFAULT_OWNER = "vllm-project"
 DEFAULT_REPO = "vllm-ascend"
 CODEOWNERS_PATH = ".github/CODEOWNERS"
 CONTRIBUTORS_PATH = "docs/source/community/contributors.md"
-STATE_DETAIL = "detail.jsonl"
-STATE_CLOSED = "closed.jsonl"
-STATE_LIGHT = "light.jsonl"
+STATE_OPEN = "open"  # one file per PR
+STATE_CLOSED = "closed"  # one file per PR
+STATE_LIGHT = "light.json"
+STATE_FETCHED = "fetched.json"
 STATE_SYNC = "sync.json"
 STATE_ROSTERS = "rosters.json"
+# What a state written before the per-PR files is made of.
+LEGACY_FILES = ("light.jsonl", "detail.jsonl", "closed.jsonl")
 OUT_SUMMARY = "summary.json"
 OUT_PRS = "prs.json"
 # How often the workflow runs; shown on the page next to the generation time.
@@ -57,6 +60,9 @@ log = logging.getLogger("collect")
 
 
 # -- files ------------------------------------------------------------------
+# The state is one small file per PR. Every run rewrites the data branch as a
+# single commit, so a run must change only the files whose content changed:
+# one big file would add a new copy of everything to the repository on every run.
 
 
 def _atomic_write(path: str, text: str) -> None:
@@ -70,41 +76,107 @@ def _dump(value) -> str:
     return json.dumps(value, ensure_ascii=False, separators=JSON_SEPARATORS)
 
 
+def _read_text(path: str) -> str | None:
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as handle:
+        return handle.read()
+
+
 def _read_jsonl(path: str) -> dict[int, dict]:
     records: dict[int, dict] = {}
-    if not os.path.exists(path):
-        return records
-    with open(path, encoding="utf-8") as handle:
-        for line in handle:
-            if line.strip():
-                record = json.loads(line)
-                records[record["n"]] = record
+    text = _read_text(path)
+    for line in text.splitlines() if text else []:
+        if line.strip():
+            record = json.loads(line)
+            records[record["n"]] = record
     return records
 
 
-def _write_jsonl(path: str, records) -> None:
-    _atomic_write(path, "".join(_dump(record) + "\n" for record in records))
-
-
 def _read_json(path: str, default):
-    if not os.path.exists(path):
-        return default
-    with open(path, encoding="utf-8") as handle:
-        return json.load(handle)
+    text = _read_text(path)
+    return json.loads(text) if text is not None else default
 
 
-def _write_json(path: str, value) -> None:
-    _atomic_write(path, _dump(value))
+def _write_json(path: str, value) -> bool:
+    """Write ``value`` unless the file already holds exactly it. True when the file changed."""
+    text = _dump(value)
+    if _read_text(path) != text:
+        _atomic_write(path, text)
+        return True
+    return False
+
+
+def _read_prs(folder: str) -> dict[int, dict]:
+    """The records of a per-PR folder, by PR number."""
+    records: dict[int, dict] = {}
+    if os.path.isdir(folder):
+        for name in os.listdir(folder):
+            if name.endswith(".json"):
+                records[int(name[: -len(".json")])] = _read_json(os.path.join(folder, name), {})
+    return records
+
+
+def _write_prs(folder: str, records: dict[int, dict]) -> None:
+    """One file per record. A file whose content did not change is left alone; the files of records that are gone are removed."""
+    os.makedirs(folder, exist_ok=True)
+    keep = set()
+    for number, record in records.items():
+        path = os.path.join(folder, f"{number}.json")
+        _write_json(path, record)
+        keep.add(path)
+    for name in os.listdir(folder):
+        path = os.path.join(folder, name)
+        if path not in keep:
+            os.remove(path)
+
+
+def load_state(state_dir: str) -> tuple[list[dict], dict[int, dict], dict[int, dict]]:
+    """What earlier runs left: the light rows of every open PR, the open PRs read in full
+    (each with ``f``, when it was read), and the closed PRs."""
+    if not os.path.isdir(os.path.join(state_dir, STATE_OPEN)):
+        # A state written before there were per-PR files, read one last time.
+        return (
+            list(_read_jsonl(os.path.join(state_dir, "light.jsonl")).values()),
+            _read_jsonl(os.path.join(state_dir, "detail.jsonl")),
+            _read_jsonl(os.path.join(state_dir, "closed.jsonl")),
+        )
+    fetched = _read_json(os.path.join(state_dir, STATE_FETCHED), {})
+    detail = {
+        number: dict(record, f=fetched.get(str(number), 0))
+        for number, record in _read_prs(os.path.join(state_dir, STATE_OPEN)).items()
+    }
+    light = _read_json(os.path.join(state_dir, STATE_LIGHT), None)
+    closed = _read_prs(os.path.join(state_dir, STATE_CLOSED))
+    # A run that stopped while replacing the files from before the per-PR
+    # ones leaves a part of the state only in those files.
+    if not os.path.isdir(os.path.join(state_dir, STATE_CLOSED)):
+        closed = _read_jsonl(os.path.join(state_dir, "closed.jsonl"))
+    if light is None:
+        light = list(_read_jsonl(os.path.join(state_dir, "light.jsonl")).values())
+    return light, detail, closed
+
+
+def _drop_legacy(state_dir: str) -> None:
+    """Remove the files from before the per-PR ones, once the whole state is written the new way."""
+    for name in LEGACY_FILES:
+        legacy = os.path.join(state_dir, name)
+        if os.path.exists(legacy):
+            os.remove(legacy)
 
 
 def _checkpoint(state_dir: str, light=None, detail=None, closed=None) -> None:
-    """Write the state of the phases that have finished so far."""
+    """Write the state of the phases that have finished so far, the files that changed only."""
     if light is not None:
-        _write_jsonl(os.path.join(state_dir, STATE_LIGHT), sorted(light, key=lambda row: row["n"]))
+        _write_json(os.path.join(state_dir, STATE_LIGHT), sorted(light, key=lambda row: row["n"]))
     if detail is not None:
-        _write_jsonl(os.path.join(state_dir, STATE_DETAIL), sorted(detail.values(), key=lambda entry: entry["n"]))
+        _write_prs(
+            os.path.join(state_dir, STATE_OPEN),
+            {number: {"n": number, "u": entry["u"], "d": entry["d"]} for number, entry in detail.items()},
+        )
+        _write_json(os.path.join(state_dir, STATE_FETCHED), {str(number): entry["f"] for number, entry in detail.items()})
     if closed is not None:
-        _write_jsonl(os.path.join(state_dir, STATE_CLOSED), sorted(closed.values(), key=lambda record: record["n"]))
+        _write_prs(os.path.join(state_dir, STATE_CLOSED), closed)
 
 
 # -- what to read -----------------------------------------------------------
@@ -278,10 +350,10 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _read_details(client, numbers: list[int], now: int, what: str, problems: list[str]):
+def _read_details(client, numbers: list[int], what: str, problems: list[str]):
     """Read PRs in full, turning anything unexpected into a note instead of a failed run."""
     try:
-        return fetch.fetch_details(client, numbers, now, log.info)
+        return fetch.fetch_details(client, numbers, log.info)
     except BudgetExhausted:
         return {}, {}, True
     except Exception:  # a defect must not cost the run the phases before it
@@ -300,7 +372,7 @@ def gather(client, args, state_dir: str, detail: dict, closed: dict, now: int, c
     problems: list[str] = []
     failed: dict[int, str] = {}
     if args.offline:
-        light = list(_read_jsonl(os.path.join(state_dir, STATE_LIGHT)).values())
+        light = load_state(state_dir)[0]
         in_scope = {row["n"] for row in light if stats.in_scope(row, cutoff_ms)}
         log.info("offline: rebuilding the page from the saved state")
         return light, detail, closed, failed, in_scope, problems
@@ -324,7 +396,7 @@ def gather(client, args, state_dir: str, detail: dict, closed: dict, now: int, c
         first = first[: args.max_details]
     if args.only_counted:
         rest = []
-    records, failed, out_of_budget = _read_details(client, first, now, "计入的 PR 没有读完", problems)
+    records, failed, out_of_budget = _read_details(client, first, "计入的 PR 没有读完", problems)
     log.info("counted PRs read: %d, failed: %d", len(records), len(failed))
     detail = _keep_reads(detail, records, by_number, now)
     _checkpoint(state_dir, detail=detail)
@@ -336,7 +408,7 @@ def gather(client, args, state_dir: str, detail: dict, closed: dict, now: int, c
     if not args.skip_closed and not out_of_budget:
         known = {number: record["updated"] for number, record in closed.items()}
         try:
-            new_closed, stopped_early = fetch.scan_closed(client, known, horizon_ms, now, log.info, args.max_closed_pages)
+            new_closed, stopped_early = fetch.scan_closed(client, known, horizon_ms, log.info, args.max_closed_pages)
             if stopped_early:
                 problems.append("已关闭 PR 的历史没有读完")
         except BudgetExhausted:
@@ -359,7 +431,7 @@ def gather(client, args, state_dir: str, detail: dict, closed: dict, now: int, c
 
     # The other open PRs only feed the review history.
     if not out_of_budget and rest:
-        more, more_failed, _ = _read_details(client, rest, now, "范围外的 PR 没有读完", problems)
+        more, more_failed, _ = _read_details(client, rest, "范围外的 PR 没有读完", problems)
         failed.update(more_failed)
         detail = _keep_reads(detail, more, by_number, now)
         _checkpoint(state_dir, detail=detail)
@@ -423,8 +495,7 @@ def main(argv: list[str] | None = None, client: GitHubClient | None = None) -> i
     )
 
     # 2. What the previous runs read.
-    detail = _read_jsonl(os.path.join(args.state, STATE_DETAIL))
-    closed = _read_jsonl(os.path.join(args.state, STATE_CLOSED))
+    saved_light, detail, closed = load_state(args.state)
     log.info("state: %d open PRs and %d closed PRs already read", len(detail), len(closed))
 
     # 3. What is missing.
@@ -463,6 +534,7 @@ def main(argv: list[str] | None = None, client: GitHubClient | None = None) -> i
 
     # 5. State for the next run.
     _checkpoint(args.state, light=light, detail=detail, closed=closed)
+    _drop_legacy(args.state)
     previous_runs = _read_json(os.path.join(args.state, STATE_SYNC), {}).get("runs", 0)
     _write_json(
         os.path.join(args.state, STATE_SYNC),

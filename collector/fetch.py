@@ -204,8 +204,12 @@ def _last_push(node: dict, commits: list) -> str:
     return model.ms_iso(newest) if newest is not None else node["createdAt"]
 
 
-def _complete(client: GitHubClient, node: dict, fetched_at: int) -> dict:
-    """Read the rest of long connections, then normalise an open PR's record."""
+def _complete(client: GitHubClient, node: dict) -> dict:
+    """Read the rest of long connections, then normalise an open PR's record.
+
+    The record holds nothing that changes between two reads of the same
+    state, so an unchanged PR is not rewritten in the state.
+    """
     reviews, reached_start = _paged(
         client, node["number"], node["reviews"], queries.REVIEWS_BEFORE, ["reviews"], MAX_REVIEW_PAGES, backwards=True
     )
@@ -250,7 +254,6 @@ def _complete(client: GitHubClient, node: dict, fetched_at: int) -> dict:
         "files": [item["path"] for item in files],
         # Whether the reviews reach back to the first one on this PR.
         "full": reached_start,
-        "fetched": model.ms_iso(fetched_at),
     }
 
 
@@ -265,7 +268,7 @@ def _halves(batch: list[int]) -> list[list[int]]:
     return [batch[:middle], batch[middle:]]
 
 
-def fetch_details(client: GitHubClient, numbers: list[int], fetched_at: int, log) -> tuple[dict[int, dict], dict[int, str], bool]:
+def fetch_details(client: GitHubClient, numbers: list[int], log) -> tuple[dict[int, dict], dict[int, str], bool]:
     """Full records for ``numbers``.
 
     A batch that GitHub times out on is split in halves down to single PRs,
@@ -316,7 +319,7 @@ def fetch_details(client: GitHubClient, numbers: list[int], fetched_at: int, log
                     failed[number] = "GitHub returned nothing for this PR"
                     continue
                 try:
-                    records[number] = _complete(client, node, fetched_at)
+                    records[number] = _complete(client, node)
                 except TransientError as err:
                     failed[number] = f"timed out: {err}"
                 except BudgetExhausted:
@@ -338,7 +341,7 @@ def fetch_details(client: GitHubClient, numbers: list[int], fetched_at: int, log
 CLOSED_PAGE_SIZES = (100, 50, 25, 10)
 
 
-def normalise_closed(client: GitHubClient, node: dict, horizon_ms: int, fetched_at: int) -> dict:
+def normalise_closed(client: GitHubClient, node: dict, horizon_ms: int) -> dict:
     """A closed PR's record, keeping the reviews back to the activity window."""
 
     def old_enough(nodes: list) -> bool:
@@ -375,7 +378,7 @@ def normalise_closed(client: GitHubClient, node: dict, horizon_ms: int, fetched_
     }
 
 
-def scan_closed(client: GitHubClient, known: dict[int, str], horizon_ms: int, fetched_at: int, log, max_pages: int = 0) -> tuple[list[dict], bool]:
+def scan_closed(client: GitHubClient, known: dict[int, str], horizon_ms: int, log, max_pages: int = 0) -> tuple[list[dict], bool]:
     """Recently updated closed PRs.
 
     Walks the closed PRs from the most recently updated one and stops at the
@@ -414,7 +417,7 @@ def scan_closed(client: GitHubClient, known: dict[int, str], horizon_ms: int, fe
             for node in in_window:
                 if known.get(node["number"]) == node["updatedAt"]:
                     continue
-                fresh.append(normalise_closed(client, node, horizon_ms, fetched_at))
+                fresh.append(normalise_closed(client, node, horizon_ms))
             log("closed page: %d read, %d new", len(nodes), len(fresh))
             past_window = len(in_window) < len(nodes)
             unchanged = all(known.get(node["number"]) == node["updatedAt"] for node in in_window)

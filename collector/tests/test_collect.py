@@ -68,15 +68,77 @@ class NamesTest(unittest.TestCase):
 
 
 class StateFilesTest(unittest.TestCase):
-    def test_jsonl_round_trip(self):
+    @staticmethod
+    def stamps(folder):
+        return {name: os.stat(os.path.join(folder, name)).st_mtime_ns for name in os.listdir(folder)}
+
+    def test_round_trip(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "detail.jsonl")
-            collect._write_jsonl(path, [{"n": 2, "u": "b"}, {"n": 1, "u": "a"}])
-            self.assertEqual([record["n"] for record in collect._read_jsonl(path).values()], [2, 1])
+            collect._checkpoint(tmp, light=[row(2), row(1)], detail={2: read(2), 1: read(1)}, closed={9: {"n": 9}})
+            light, detail, closed = collect.load_state(tmp)
+            self.assertEqual([r["n"] for r in light], [1, 2])
+            self.assertEqual({n: (e["u"], e["f"], e["d"]["n"]) for n, e in detail.items()}, {1: ("u", NOW - HOUR, 1), 2: ("u", NOW - HOUR, 2)})
+            self.assertEqual(list(closed), [9])
             self.assertEqual(collect._read_json(os.path.join(tmp, "missing.json"), {"runs": 0}), {"runs": 0})
-            collect._write_json(os.path.join(tmp, "sync.json"), {"runs": 1})
-            self.assertEqual(collect._read_json(os.path.join(tmp, "sync.json"), {}), {"runs": 1})
-            self.assertFalse(os.path.exists(path + ".tmp"))
+            self.assertFalse([name for name in os.listdir(os.path.join(tmp, collect.STATE_OPEN)) if name.endswith(".tmp")])
+
+    def test_only_what_changed_is_written_again(self):
+        # The data branch gets a new copy of every changed file on every run,
+        # so a PR that reads the same must keep its file as it is.
+        with tempfile.TemporaryDirectory() as tmp:
+            collect._checkpoint(tmp, detail={1: read(1), 2: read(2), 3: read(3)}, closed={9: {"n": 9}})
+            folder = os.path.join(tmp, collect.STATE_OPEN)
+            before = self.stamps(folder)
+            # Read again a moment later: PR 1 is the same, PR 2 changed, PR 3 closed, PR 4 is new.
+            later = {n: dict(e, f=e["f"] + 5 * HOUR) for n, e in collect.load_state(tmp)[1].items()}
+            later[2] = dict(later[2], u="changed")
+            del later[3]
+            later[4] = read(4)
+            collect._checkpoint(tmp, detail=later)
+            after = self.stamps(folder)
+            # Not written again, so the same file as before; the others are new.
+            self.assertEqual((after["1.json"], collect._read_json(os.path.join(folder, "1.json"), None)), (before["1.json"], {"n": 1, "u": "u", "d": read(1)["d"]}))
+            self.assertEqual(collect._read_json(os.path.join(folder, "2.json"), {})["u"], "changed")
+            self.assertEqual(sorted(after), ["1.json", "2.json", "4.json"])
+            self.assertEqual(sorted(collect.load_state(tmp)[1]), [1, 2, 4])
+            self.assertEqual(collect.load_state(tmp)[1][1]["f"], NOW + 4 * HOUR)
+
+    @staticmethod
+    def write_legacy(tmp):
+        for name, records in (("light.jsonl", [row(1), row(2)]), ("detail.jsonl", [read(1)]), ("closed.jsonl", [{"n": 9}])):
+            with open(os.path.join(tmp, name), "w", encoding="utf-8") as handle:
+                handle.write("".join(collect._dump(record) + "\n" for record in records))
+
+    def test_a_state_from_before_the_per_pr_files_is_read_and_replaced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.write_legacy(tmp)
+            light, detail, closed = collect.load_state(tmp)
+            self.assertEqual(([r["n"] for r in light], sorted(detail), sorted(closed)), ([1, 2], [1], [9]))
+            self.assertEqual(detail[1]["f"], NOW - HOUR)
+            collect._checkpoint(tmp, light=light, detail=detail, closed=closed)
+            self.assertEqual(collect.load_state(tmp)[1][1]["d"]["n"], 1)
+            # The old files go only once the whole state is written the new way.
+            for name in collect.LEGACY_FILES:
+                self.assertTrue(os.path.exists(os.path.join(tmp, name)), name)
+            collect._drop_legacy(tmp)
+            self.assertEqual(sorted(os.listdir(tmp)), ["closed", "fetched.json", "light.json", "open"])
+
+    def test_a_run_stopped_halfway_through_replacing_the_old_files_loses_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.write_legacy(tmp)
+            light, detail, closed = collect.load_state(tmp)
+            # Stopped after the open PRs were written, before the closed ones.
+            collect._checkpoint(tmp, light=light, detail=detail)
+            light, detail, closed = collect.load_state(tmp)
+            self.assertEqual(([r["n"] for r in light], sorted(detail), sorted(closed)), ([1, 2], [1], [9]))
+
+    def test_a_file_whose_content_is_the_same_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "sync.json")
+            self.assertTrue(collect._write_json(path, {"runs": 1}))
+            self.assertFalse(collect._write_json(path, {"runs": 1}))
+            self.assertTrue(collect._write_json(path, {"runs": 2}))
+            self.assertEqual(collect._read_json(path, {}), {"runs": 2})
 
 
 class MainTest(unittest.TestCase):
@@ -114,8 +176,8 @@ class MainTest(unittest.TestCase):
             alice = summary["people"]["maintainers"][0]
             self.assertEqual((alice["name"], alice["isO"], alice["win"]["7"]["merges"]), ("alice", True, 1))
             self.assertEqual(summary["sources"], {"codeowners": "co-sha", "committers": "cb-sha"})
-            self.assertEqual(len(collect._read_jsonl(os.path.join(state, collect.STATE_DETAIL))), 4)
-            self.assertEqual([record["n"] for record in collect._read_jsonl(os.path.join(state, collect.STATE_CLOSED)).values()], [9])
+            self.assertEqual(sorted(collect.load_state(state)[1]), [1, 2, 3, 4])
+            self.assertEqual(sorted(collect.load_state(state)[2]), [9])
             self.assertEqual(collect._read_json(os.path.join(state, collect.STATE_SYNC), {})["runs"], 1)
 
             # Second run: the counted PR is read again, the other open PRs are
@@ -176,8 +238,8 @@ class MainTest(unittest.TestCase):
             self.assertFalse(summary["complete"])
             self.assertIn("已关闭 PR 的历史没有读到", summary["notes"][0])
             # What was read before the failure is on disk for the next run.
-            self.assertEqual([record["n"] for record in collect._read_jsonl(os.path.join(state, collect.STATE_DETAIL)).values()], [1])
-            self.assertEqual([row["n"] for row in collect._read_jsonl(os.path.join(state, collect.STATE_LIGHT)).values()], [1])
+            self.assertEqual(sorted(collect.load_state(state)[1]), [1])
+            self.assertEqual([row["n"] for row in collect.load_state(state)[0]], [1])
 
     def test_an_answer_nobody_expected_costs_one_pr_not_the_run(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -221,10 +283,10 @@ class MainTest(unittest.TestCase):
                     files={collect.CODEOWNERS_PATH: (CODEOWNERS, "co"), collect.CONTRIBUTORS_PATH: (CONTRIBUTORS, "cb")},
                 )
 
-                def leaking(client, numbers, now, log):
+                def leaking(client, numbers, log):
                     if broken in numbers:
                         raise KeyError("repository")
-                    return read(client, numbers, now, log)
+                    return read(client, numbers, log)
 
                 with mock.patch.object(collect.fetch, "fetch_details", leaking):
                     self.assertEqual(collect.main(["--state", state, "--out", out], client=client), 0)
@@ -234,7 +296,7 @@ class MainTest(unittest.TestCase):
                 self.assertEqual(len(summary["notes"]), len(expected))
                 for note, text in zip(summary["notes"], expected):
                     self.assertIn(text, note)
-                self.assertEqual([row["n"] for row in collect._read_jsonl(os.path.join(state, collect.STATE_LIGHT)).values()], [1, 3])
+                self.assertEqual([row["n"] for row in collect.load_state(state)[0]], [1, 3])
 
     def test_no_token_is_an_error(self):
         self.assertEqual(collect.main(["--state", "/tmp/unused-state", "--out", "/tmp/unused-out"]), 2)
