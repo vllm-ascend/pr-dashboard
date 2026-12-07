@@ -1,0 +1,10 @@
+# 本地试跑的采集状态和生成的页面数据，由 GitHub Actions 在云端产出
+.state/
+site/data/
+
+__pycache__/
+*.pyc
+.DS_Store
+
+# 开发期的过程文件
+原型/截图/

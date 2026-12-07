@@ -1,0 +1,88 @@
+# vllm-ascend PR 评审看板
+
+公开的 GitHub Pages 看板：<https://wangxiyuan.github.io/vllm-ascend-pr-dashboard/>
+
+回答三个问题：积压卡在哪一环、每个 PR 该谁审、每个 codeowner 和 maintainer 是否在响应。
+数据由 GitHub Actions 每 3 小时采集一次，页面是纯静态的，看的人不需要登录，也不需要 token。
+
+## 口径
+
+**统计范围**：open、非 draft、无合并冲突、创建不超过 90 天的 PR。其余的只在“统计范围”一栏计数。
+有没有冲突按 GitHub 的 `mergeable` 状态判断。
+
+**七个状态**，每个 PR 只落在一个里，按下面的顺序判定：
+
+| 状态 | 含义 |
+|---|---|
+| 待作者修改 | 有审稿人要求修改，作者之后没有推新提交 |
+| 待首审 / 已审未批 | 名下文件的 owner 还没批齐；按有没有人（非机器人、非作者）审过区分 |
+| 待触发 CI | owner 已批齐，但最新提交没跑过 E2E，需要 maintainer 打标签或用 `/run` |
+| CI 进行中 | ci-gate 还没出结果 |
+| CI 未过 | ci-gate 没过，而且不是因为缺标签 |
+| 待合并 | ci-gate 通过 |
+
+**“该谁审”**与仓库的合并门禁同一套规则（`codeowner_gate.py`）：一个文件的 CODEOWNERS owner 是所有匹配规则的并集，
+每个文件有任一 owner 批准即算通过，任一 owner 要求修改会拦住，作者自己的 review 不算，
+被自动撤销（DISMISSED）的批准仍算批准，`SKIP(owner)` 的路径不需要批准。机器人的 review（`gemini-code-assist` 等）
+和机器账号 `vllm-ascend-ci` 的评论一律不算人审。
+
+**CI**：以最新提交上最新一次 `ci-gate` 检查为准。ci-gate 是红的、但同一次运行里 pre-commit、cpu-ut、select-tests、
+run-selected-tests 都没有失败，并且 PR 没有 `ready-precise` / `main2main` 标签，就记为“待触发 CI”而不是“CI 未过”：
+这种情况是改了源码却还没有人请求测试。
+
+**某个人在一个 PR 上的待处理原因**：
+
+- 等 owner 批：他名下的文件还没人批；只有他一个 owner 时标“唯一 owner”。
+- 等重看：他审过，作者之后又推了新提交。
+- 被点名未响应：有人请求他 review，他还没审。GitHub 会自动请求全部 code owner，所以已经属于“等 owner 批”的不再重复记这一项，它只统计被单独点名的人。
+
+**两张人表是两个独立维度**，不打分、不排名：
+
+- Codeowner：`.github/CODEOWNERS` 里的每个人。待处理数、最老等待、名下规则数、响应比例（名下区域的计入 PR 里他审过的占比）、首响中位、被点名未响应数。
+- Maintainer：`docs/source/community/contributors.md` 的 Committers 表。待处理数，以及近 7 / 30 / 90 天的 review、approve、request changes、
+  实质 review 占比（正文非空或带行内评论）、行内评论数、首响中位（PR 创建到他第一次 review）、merge 数和近 13 周趋势。
+
+两份名单每次采集都从 main 分支重新读取，CODEOWNERS 或 Committers 表变了，下一次更新就生效。
+
+“待处理人”是 PR 队列上的一个筛选条件，筛选条件写在网址里，可以把自己的那一档存成书签，例如
+`#/queue?pending=your-login`。
+
+## 怎么跑的
+
+```
+GitHub API ──采集器──> state（data 分支）──> site/data/*.json ──> GitHub Pages
+```
+
+- `collector/`：只用 Python 标准库。每次运行先轻量扫一遍全部 open PR，再按需读明细，
+  最后补读最近有更新的已关闭 PR。读过的内容保存在 `data` 分支上，每次运行整体重写为一个提交。
+- `.github/workflows/collect.yml`：定时（每 3 小时）、手动，或 `main` 上影响页面和采集器的改动触发采集，然后发布。
+- `site/`：静态页面，只读取两个 JSON，没有后端。
+
+**成本**：一次运行约 100 个 GraphQL 点（GitHub Actions 自带的 token 每小时 1,000 点）。冷启动约 400 点。
+采集器给自己留了 150 点的余量，用完就停下，把已经读到的先发布，下一次运行接着补；页面顶部会提示“这次采集不完整”。
+
+## 本地开发
+
+```bash
+# 单元测试，不需要网络
+python3 -m unittest discover -s collector/tests -t .
+
+# 采集一次。--only-counted 只读计入的 PR，适合本地试跑
+GH_TOKEN=$(gh auth token) python3 -m collector.collect --state .state --out site/data --only-counted
+
+# 预览。页面用 fetch 读数据，需要从 http 打开，直接双击文件不行
+python3 -m http.server 8000 --directory site
+```
+
+`原型/` 里是开发前确认设计用的单文件高保真原型，演示数据由程序生成，和线上数据无关。
+
+## 已知限制
+
+- `/ignore-owner` 豁免没有建模：被豁免的 PR 仍按“等 owner 批”显示。
+- “作者最后一次推送”取最近几个提交的最晚提交时间。来自 fork 的提交没有推送时间。
+- 一个 PR 改动超过 100 个文件或 100 条 review 时会分页读完；超过 1000 条 review 的只读最近 1000 条。
+- 审稿人要求修改之后、作者把已有的旧提交重新推上来（没有新提交）的情况，仍会显示“待作者修改”。
+
+## 第三方
+
+`collector/codeowners.py` 改编自 vllm-ascend 的合并门禁脚本，Apache-2.0，见 `third_party/vllm-ascend/`。
