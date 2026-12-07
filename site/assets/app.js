@@ -338,7 +338,7 @@
   function normalRow(pr) {
     return '<tr data-pr="' + pr.n + '">' + prCell(pr) + authorCell(pr) + '<td class="n">' + days(pr.ageDays) + (pr.sinceReview ? '<br><span class="sub">作者有新提交</span>' : '') + '</td><td>' + stChip(pr.state) +
       (pr.hints && pr.hints.length ? '<br><span class="sub">' + esc(pr.hints.join('，')) + '</span>' : '') + '</td>' +
-      '<td>' + ownerChips(pr, expanded[pr.n] ? 99 : 6) + '</td>' + ciCell(pr) + sizeCell(pr) + '</tr>';
+      '<td>' + (pr.owners.length ? ownerChips(pr, expanded[pr.n] ? 99 : 6) : '<span class="dash">没有要批准的 owner</span>') + '</td>' + ciCell(pr) + sizeCell(pr) + '</tr>';
   }
   function shortPath(p) { return p.split('/').slice(-2).join('/'); }
   function reasonCell(pr, login) {

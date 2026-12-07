@@ -82,6 +82,12 @@ class CompleteTest(unittest.TestCase):
         self.assertTrue(record["full"])
         self.assertEqual(record["push"], ago(2 * DAY))
         self.assertEqual(record["requested"], [])
+        self.assertEqual((record["decision"], record["unresolved"]), ("", 0))
+
+    def test_githubs_review_verdict_and_open_threads_are_kept(self):
+        node = pr_node(7, reviewDecision="REVIEW_REQUIRED", reviewThreads={"nodes": [{"isResolved": True}, {"isResolved": False}, {"isResolved": False}]})
+        record = fetch._complete(CannedClient(), node, NOW)
+        self.assertEqual((record["decision"], record["unresolved"]), ("REVIEW_REQUIRED", 2))
 
     def test_a_history_cut_short_by_the_page_limit_is_flagged(self):
         old_limit = fetch.MAX_REVIEW_PAGES
@@ -136,6 +142,30 @@ class FetchDetailsTest(unittest.TestCase):
         self.assertEqual(sorted(records), [1, 3])
         self.assertIn("timed out", failed[2])
         self.assertFalse(exhausted)
+
+    def test_a_page_that_comes_back_empty_costs_its_pr_and_nothing_else(self):
+        # What a cold start ran into: HTTP 200, but the second page of checks
+        # is not in the answer, either because GitHub gave up on the query or
+        # because it left the connection out.
+        node = pr_node(7)
+        node["statusCheckRollup"]["contexts"]["pageInfo"] = {"hasNextPage": True, "endCursor": "x1"}
+        later = {"totalCount": 101, "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}
+
+        def given_up(body):
+            body["data"] = {}
+            body["errors"] = [{"path": ["repository"], "message": "Something went wrong"}]
+
+        def left_out(body):
+            body["data"]["repository"]["pullRequest"] = {"number": 7}
+
+        for shape, rewrite in (("given up", given_up), ("left out", left_out)):
+            with self.subTest(shape):
+                client = CannedClient(nodes={7: node, 8: pr_node(8)}, pages={("contexts", 7): later})
+                client.mangle = lambda query, body: rewrite(body) if "after: $cursor" in query else None
+                records, failed, exhausted = fetch.fetch_details(client, [7, 8], NOW, quiet)
+                self.assertEqual(sorted(records), [8])
+                self.assertIn("timed out", failed[7])
+                self.assertFalse(exhausted)
 
     def test_the_budget_stops_the_reads_and_says_so(self):
         client = CannedClient(nodes={n: pr_node(n) for n in range(50)})

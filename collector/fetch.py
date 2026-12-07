@@ -33,7 +33,7 @@ def scan_open(client: GitHubClient) -> list[dict]:
     after: str | None = None
     while True:
         page = client.graphql(queries.OPEN_PAGE, {"owner": client.owner, "repo": client.repo, "after": after})
-        connection = page["repository"]["pullRequests"]
+        connection = client.repository(page)["pullRequests"]
         for node in connection["nodes"]:
             rows.append(
                 {
@@ -67,7 +67,8 @@ def resolve_mergeable(client: GitHubClient, rows: list[dict], log) -> int:
         time.sleep(wait)
         for start in range(0, len(unknown), MERGEABLE_RECHECK_BATCH):
             numbers = unknown[start : start + MERGEABLE_RECHECK_BATCH]
-            repository = client.graphql(queries.mergeable_query(numbers), {"owner": client.owner, "repo": client.repo})["repository"]
+            page = client.graphql(queries.mergeable_query(numbers), {"owner": client.owner, "repo": client.repo})
+            repository = client.repository(page)
             for index, number in enumerate(numbers):
                 state = (repository.get(f"p{index}") or {}).get("mergeable")
                 if state and state != "UNKNOWN":
@@ -85,9 +86,14 @@ def _page(client: GitHubClient, number: int, query: str, path: list[str], cursor
     data = client.graphql(
         query, {"owner": client.owner, "repo": client.repo, "number": number, "cursor": cursor}
     )
-    connection = data["repository"]["pullRequest"]
+    connection = client.repository(data).get("pullRequest")
     for key in path:
-        connection = connection[key]
+        if not isinstance(connection, dict):
+            # GitHub gave up on the page and said so in an error with a path.
+            raise TransientError(f"no page for PR #{number}" + (f" ({client.last_field_error})" if client.last_field_error else ""))
+        connection = connection.get(key)
+    if not isinstance(connection, dict):
+        raise TransientError(f"no page for PR #{number}")
     return connection
 
 
@@ -236,6 +242,10 @@ def _complete(client: GitHubClient, node: dict, fetched_at: int) -> dict:
         "push": _last_push(node, commits),
         "head": node.get("headRefOid"),
         **summarise_checks(contexts),
+        # GitHub's own verdict on the reviews it requires, and the comment
+        # threads still open: both can block a merge the gate is happy with.
+        "decision": node.get("reviewDecision") or "",
+        "unresolved": sum(1 for thread in (node.get("reviewThreads") or {}).get("nodes", []) if not thread.get("isResolved")),
         "reviews": _reviews_raw(reviews),
         "files": [item["path"] for item in files],
         # Whether the reviews reach back to the first one on this PR.
@@ -245,7 +255,8 @@ def _complete(client: GitHubClient, node: dict, fetched_at: int) -> dict:
 
 
 def _detail_batch(client: GitHubClient, batch: list[int]) -> dict[int, dict]:
-    repository = client.graphql(queries.detail_query(batch), {"owner": client.owner, "repo": client.repo})["repository"]
+    page = client.graphql(queries.detail_query(batch), {"owner": client.owner, "repo": client.repo})
+    repository = client.repository(page)
     return {index: repository[f"p{index}"] for index in range(len(batch)) if repository.get(f"p{index}") is not None}
 
 
@@ -292,6 +303,12 @@ def fetch_details(client: GitHubClient, numbers: list[int], fetched_at: int, log
                     # One bad PR fails the whole batch; ask for each on its own.
                     queue[0:0] = [[number] for number in batch]
                 continue
+            except Exception as err:  # a defect or an answer shape nobody expected
+                if single:
+                    failed[batch[0]] = f"{type(err).__name__}: {err}"
+                else:
+                    queue[0:0] = [[number] for number in batch]
+                continue
             log("detail %d/%d", len(records) + len(failed), len(numbers))
             for index, number in enumerate(batch):
                 node = nodes.get(index)
@@ -306,6 +323,9 @@ def fetch_details(client: GitHubClient, numbers: list[int], fetched_at: int, log
                     raise
                 except GitHubError as err:
                     failed[number] = str(err)
+                except Exception as err:
+                    # One PR with an answer nobody expected must not cost the run.
+                    failed[number] = f"{type(err).__name__}: {err}"
     except BudgetExhausted:
         return records, failed, True
     return records, failed, False
@@ -385,7 +405,7 @@ def scan_closed(client: GitHubClient, known: dict[int, str], horizon_ms: int, fe
                     continue
                 log("closed PRs could not be read past this point: %s", str(err)[:120])
                 return fresh, True
-            connection = page["repository"]["pullRequests"]
+            connection = client.repository(page)["pullRequests"]
             nodes = connection["nodes"]
             pages += 1
             if not nodes:

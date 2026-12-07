@@ -306,19 +306,29 @@ def ci_status(gate: dict | None, jobs: dict[str, dict], labels: list[str], files
 # -- the whole record ------------------------------------------------------
 
 
-def merge_hints(state: str, dco: str | None, merge_state: str | None) -> list[str]:
-    """Things a green dashboard state does not cover, shown next to the state."""
-    if state != "ready":
-        return []
+def merge_hints(state: str, *, dco: str | None, merge_state: str | None, unresolved: int = 0, decision: str = "", gate_ok: bool = False, has_owners: bool = False) -> list[str]:
+    """What the state alone does not say, shown next to it.
+
+    GitHub's merge rules ask for more than the gate does: an approving review
+    that counts (files nobody owns need none from the gate), and every
+    comment thread resolved.
+    """
     hints = []
-    if dco and dco != "SUCCESS":
-        hints.append("DCO 未通过")
-    if merge_state == "BEHIND":
-        hints.append("分支落后于 main")
-    elif merge_state == "BLOCKED":
-        hints.append("还有其它合并条件没满足")
-    elif merge_state == "UNSTABLE":
-        hints.append("有非必需检查失败")
+    if state in WAITING_STATES and decision == "REVIEW_REQUIRED" and gate_ok:
+        hints.append("owner 已批齐，GitHub 还要求一个有写权限账号的批准" if has_owners else "没有需要批准的 owner，任何 maintainer 批准即可")
+    if state == "ready":
+        if unresolved:
+            hints.append(f"{unresolved} 个评论线程没解决")
+        if decision == "CHANGES_REQUESTED":
+            hints.append("还有审稿人要求修改")
+        if dco and dco != "SUCCESS":
+            hints.append("DCO 未通过")
+        if merge_state == "BEHIND":
+            hints.append("分支落后于 main")
+        elif merge_state == "BLOCKED":
+            hints.append("还有其它合并条件没满足")
+        elif merge_state == "UNSTABLE":
+            hints.append("有非必需检查失败")
     return hints
 
 
@@ -349,6 +359,11 @@ def analyse(detail: dict, rules: list[codeowners.Rule], now: int) -> dict:
     groups = build_groups(detail["files"], rules, author_key, latest)
     gate_ok = all(group["st"] == "ok" for group in groups)
     ci = ci_status(detail.get("gate"), detail.get("jobs") or {}, detail["labels"], detail["files"])
+    decision = detail.get("decision") or ""
+    # Every owner is satisfied, yet GitHub still waits for an approving review
+    # that counts for it: nobody owns the files, or the owners who approved
+    # have no write access.
+    needs_approval = gate_ok and decision == "REVIEW_REQUIRED"
 
     created = iso_ms(detail["created"]) or now
     last_push = iso_ms(detail.get("push")) or created
@@ -357,7 +372,7 @@ def analyse(detail: dict, rules: list[codeowners.Rule], now: int) -> dict:
     blocking_t = max(changes_requested, default=0)
     if blocking_t and last_push <= blocking_t:
         state = "author"
-    elif not gate_ok:
+    elif not gate_ok or needs_approval:
         state = "reviewed" if reviews else "first_review"
     elif ci["ci"] in (None, NEEDS_LABEL):
         state = "ci_trigger"
@@ -410,17 +425,45 @@ def analyse(detail: dict, rules: list[codeowners.Rule], now: int) -> dict:
         "groups": groups,
         "owners": owners,
         "ost": ost,
-        "hints": merge_hints(state, detail.get("dco"), detail.get("mergeState")),
+        "hints": merge_hints(
+            state,
+            dco=detail.get("dco"),
+            merge_state=detail.get("mergeState"),
+            unresolved=detail.get("unresolved") or 0,
+            decision=decision,
+            gate_ok=gate_ok,
+            has_owners=bool(groups),
+        ),
     }
 
     pending: dict[str, list[str]] = {}
     candidates = set(owners) | set(record["requested"]) | {review["who"] for review in reviews}
+    waived = waived_owners(detail["files"], rules)
     for login in candidates:
         why = reasons(record, login)
+        # GitHub asks every code owner for a review when a PR opens and keeps
+        # asking after a co-owner approved. A request the PR does not wait on
+        # is not a wait.
+        if why == ["requested"] and (
+            record["state"] == "ready"  # nothing is left to review
+            or login in owners  # a co-owner approved the files
+            or login in waived  # the gate waived the path with SKIP(owner)
+        ):
+            continue
         if why:
             pending[login] = why
     record["pending"] = pending
     return record
+
+
+def waived_owners(files: list[str], rules: list[codeowners.Rule]) -> set[str]:
+    """Owners GitHub asks to review a path the gate has waived with ``SKIP(owner)``."""
+    waived: set[str] = set()
+    for path in files:
+        _, skipped = codeowners.resolve_owners(rules, path)
+        if skipped:
+            waived.update(codeowners.owners_ignoring_waivers(rules, path))
+    return waived
 
 
 def week_starts(now: int, weeks: int = 13, tz_hours: int = 8) -> list[int]:

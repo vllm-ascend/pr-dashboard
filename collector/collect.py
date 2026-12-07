@@ -12,8 +12,8 @@ A run saves its state after every phase, and a phase that fails leaves the
 others alone: a cold start takes a quarter of an hour, and one timed-out
 page must not cost the whole run.
 
-``--offline`` skips GitHub's API for PR data and rebuilds the page from the
-saved state, which is how a change to the rules is tried out locally.
+``--offline`` needs no network: it rebuilds the page from the saved state,
+rosters included, which is how a change to the rules is tried out locally.
 """
 from __future__ import annotations
 
@@ -39,6 +39,7 @@ STATE_DETAIL = "detail.jsonl"
 STATE_CLOSED = "closed.jsonl"
 STATE_LIGHT = "light.jsonl"
 STATE_SYNC = "sync.json"
+STATE_ROSTERS = "rosters.json"
 OUT_SUMMARY = "summary.json"
 OUT_PRS = "prs.json"
 # How often the workflow runs; shown on the page next to the generation time.
@@ -269,12 +270,24 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--owner", default=DEFAULT_OWNER)
     parser.add_argument("--repo", default=DEFAULT_REPO)
     parser.add_argument("--reserve", type=int, default=150, help="GraphQL points left untouched for other workflows")
-    parser.add_argument("--offline", action="store_true", help="do not ask GitHub for PR data; rebuild from the saved state")
+    parser.add_argument("--offline", action="store_true", help="do not ask GitHub for anything; rebuild from the saved state")
     parser.add_argument("--max-details", type=int, default=0, help="testing: read at most this many counted PRs")
     parser.add_argument("--max-closed-pages", type=int, default=0, help="testing: read at most this many pages of closed PRs")
     parser.add_argument("--skip-closed", action="store_true", help="testing: do not read closed PRs")
     parser.add_argument("--only-counted", action="store_true", help="testing: skip the open PRs outside the counted set")
     return parser.parse_args(argv)
+
+
+def _read_details(client, numbers: list[int], now: int, what: str, problems: list[str]):
+    """Read PRs in full, turning anything unexpected into a note instead of a failed run."""
+    try:
+        return fetch.fetch_details(client, numbers, now, log.info)
+    except BudgetExhausted:
+        return {}, {}, True
+    except Exception:  # a defect must not cost the run the phases before it
+        log.exception("%s", what)
+        problems.append(what)
+        return {}, {}, False
 
 
 def gather(client, args, state_dir: str, detail: dict, closed: dict, now: int, cutoff_ms: int, horizon_ms: int):
@@ -311,7 +324,7 @@ def gather(client, args, state_dir: str, detail: dict, closed: dict, now: int, c
         first = first[: args.max_details]
     if args.only_counted:
         rest = []
-    records, failed, out_of_budget = fetch.fetch_details(client, first, now, log.info)
+    records, failed, out_of_budget = _read_details(client, first, now, "计入的 PR 没有读完", problems)
     log.info("counted PRs read: %d, failed: %d", len(records), len(failed))
     detail = _keep_reads(detail, records, by_number, now)
     _checkpoint(state_dir, detail=detail)
@@ -331,6 +344,9 @@ def gather(client, args, state_dir: str, detail: dict, closed: dict, now: int, c
         except GitHubError as err:
             log.warning("closed PRs could not be read: %s", err)
             problems.append("已关闭 PR 的历史没有读到")
+        except Exception:
+            log.exception("closed PRs could not be read")
+            problems.append("已关闭 PR 的历史没有读到")
         for record in new_closed:
             closed[record["n"]] = record
         closed = {
@@ -342,14 +358,11 @@ def gather(client, args, state_dir: str, detail: dict, closed: dict, now: int, c
         _checkpoint(state_dir, closed=closed)
 
     # The other open PRs only feed the review history.
-    if not problems and rest:
-        more, more_failed, out_of_budget = fetch.fetch_details(client, rest, now, log.info)
-        records.update(more)
+    if not out_of_budget and rest:
+        more, more_failed, _ = _read_details(client, rest, now, "范围外的 PR 没有读完", problems)
         failed.update(more_failed)
         detail = _keep_reads(detail, more, by_number, now)
         _checkpoint(state_dir, detail=detail)
-        if out_of_budget:
-            problems.append("接口额度用完了")
         log.info("other open PRs read: %d", len(more))
     return light, detail, closed, failed, in_scope, problems
 
@@ -364,17 +377,38 @@ def main(argv: list[str] | None = None, client: GitHubClient | None = None) -> i
     horizon_ms = now - model.ACTIVITY_DAYS * model.MS_PER_DAY
     if client is None:
         token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
-        if not token:
+        if not token and not args.offline:
             log.error("GH_TOKEN or GITHUB_TOKEN must be set")
             return 2
-        client = GitHubClient(token, args.owner, args.repo, reserve_points=args.reserve)
+        client = GitHubClient(token or "", args.owner, args.repo, reserve_points=args.reserve)
+    notes: list[str] = []
+
+    # 1. Who reviews what: both rosters are re-read from the default branch on
+    #    every run and kept with the state, so an offline run needs no network at all.
     os.makedirs(args.state, exist_ok=True)
     os.makedirs(args.out, exist_ok=True)
     notes: list[str] = []
-
-    # 1. Who reviews what: both rosters are re-read from the default branch on every run.
-    codeowners_text, codeowners_sha = client.file(CODEOWNERS_PATH, "main")
-    contributors_text, contributors_sha = client.file(CONTRIBUTORS_PATH, "main")
+    rosters_path = os.path.join(args.state, STATE_ROSTERS)
+    if args.offline:
+        saved = _read_json(rosters_path, {})
+        codeowners_text = saved.get("codeowners")
+        contributors_text = saved.get("committers")
+        if codeowners_text is None or contributors_text is None:
+            log.error("--offline needs the rosters an earlier run saved in --state")
+            return 2
+        codeowners_sha, contributors_sha = saved["codeowners_sha"], saved["committers_sha"]
+    else:
+        codeowners_text, codeowners_sha = client.file(CODEOWNERS_PATH, "main")
+        contributors_text, contributors_sha = client.file(CONTRIBUTORS_PATH, "main")
+        _write_json(
+            rosters_path,
+            {
+                "codeowners": codeowners_text,
+                "committers": contributors_text,
+                "codeowners_sha": codeowners_sha,
+                "committers_sha": contributors_sha,
+            },
+        )
     rules = codeowners.parse_codeowners(codeowners_text)
     committers = roster.parse_committers(contributors_text)
     maintainers = [login.lower() for login in committers]

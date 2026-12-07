@@ -29,6 +29,8 @@ fragment pr on PullRequest {{
     contexts(first: 100) {{ totalCount pageInfo {{ hasNextPage endCursor }} nodes {{ {CONTEXT_FIELDS} }} }}
   }}
   reviews(last: 100) {{ totalCount pageInfo {{ hasPreviousPage startCursor }} nodes {{ {REVIEW_FIELDS} }} }}
+  reviewThreads(first: 100) {{ nodes {{ isResolved }} }}
+  reviewDecision
   files(first: 100) {{ totalCount pageInfo {{ hasNextPage endCursor }} nodes {{ path }} }}
 }}
 """

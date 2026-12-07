@@ -83,6 +83,8 @@ def detail(**overrides) -> dict:
         "gate": None,
         "jobs": {},
         "dco": None,
+        "decision": "",
+        "unresolved": 0,
         "reviews": [],
         "files": ["vllm_ascend/models/qwen3.py"],
         "full": True,
@@ -139,6 +141,8 @@ def pr_node(number: int, **overrides) -> dict:
             "pageInfo": {"hasPreviousPage": False, "startCursor": None},
             "nodes": reviews,
         },
+        "reviewThreads": {"nodes": []},
+        "reviewDecision": "",
         "files": {
             "totalCount": len(files),
             "pageInfo": {"hasNextPage": False, "endCursor": None},
@@ -197,10 +201,14 @@ class CannedClient(GitHubClient):
         slow_closed_sizes: tuple[int, ...] = (),
         closed_error: Exception | None = None,
         pages_error: Exception | None = None,
+        mangle=None,
     ):
         super().__init__("token", "owner", "repo", pause_seconds=0)
         # Raised for every request of a second page (earlier reviews, later files or checks).
         self.pages_error = pages_error
+        # Last word on an answer, for shapes the options above do not cover:
+        # called with the query and the whole response body before it is returned.
+        self.mangle = mangle
         # Page sizes of the closed-PR query that time out, and an error to
         # raise for every closed page.
         self.slow_closed_sizes = set(slow_closed_sizes)
@@ -263,7 +271,10 @@ class CannedClient(GitHubClient):
                 pull["statusCheckRollup"] = {"contexts": self.pages[("contexts", number)]}
         # The real API reports the budget on every response; graphql() reads it back.
         self.rate["remaining"] -= self.rate["cost"]
-        return json.dumps({"data": data}).encode("utf-8")
+        body = {"data": data}
+        if self.mangle is not None:
+            self.mangle(query, body)
+        return json.dumps(body).encode("utf-8")
 
 
 def quiet(*args, **kwargs):

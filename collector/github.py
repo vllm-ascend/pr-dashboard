@@ -8,8 +8,8 @@ turns the failure modes into the three exceptions the collector reacts to.
 from __future__ import annotations
 
 import base64
+import http.client
 import json
-import socket
 import time
 import urllib.error
 import urllib.parse
@@ -71,6 +71,7 @@ class GitHubClient:
         self.points_reset_at: str | None = None
         self.request_count = 0
         self.field_errors: list[str] = []
+        self.last_field_error = ""
 
     # -- low level ---------------------------------------------------------
 
@@ -111,7 +112,9 @@ class GitHubClient:
                     # so let the caller ask for less.
                     raise TransientError(text) from None
                 raise GitHubError(text) from None
-            except (urllib.error.URLError, socket.timeout, TimeoutError) as err:
+            except (OSError, http.client.HTTPException) as err:
+                # URLError, a reset or a timeout while connecting, and a
+                # connection that drops halfway through the answer.
                 if attempt < len(NETWORK_RETRY_DELAYS_SECONDS):
                     time.sleep(NETWORK_RETRY_DELAYS_SECONDS[attempt])
                     continue
@@ -134,26 +137,45 @@ class GitHubClient:
     def graphql(self, query: str, variables: dict | None = None) -> dict:
         """Run one query and return ``data``.
 
-        Field-level errors (one alias of a batch resolving to null) are
-        recorded on ``field_errors`` and left for the caller to handle by
-        checking for nulls. Request-level errors abort the call.
+        A response can fail in part: one alias of a batch resolving to null,
+        or the whole repository missing because GitHub gave up on a heavy
+        query. Such errors are recorded (``field_errors``, ``last_field_error``)
+        and the caller decides whether the data it needed is there, with
+        :meth:`repository` doing that check for the common case.
         """
+        self.last_field_error = ""
         body = json.loads(self._send(GRAPHQL_URL, {"query": query, "variables": variables or {}}))
+        if not isinstance(body, dict):
+            raise TransientError(f"GitHub answered with {type(body).__name__} instead of an object")
         errors = body.get("errors") or []
         data = body.get("data")
         if isinstance(data, dict):
             self._note_rate_limit(data)
         for err in errors:
+            message = err.get("message", "")
             if not err.get("path"):
-                message = err.get("message", "")
                 if err.get("type") == "RATE_LIMITED":
                     raise BudgetExhausted(message)
                 lowered = message.lower()
                 if "node limit" in lowered or "timeout" in lowered:
                     raise TransientError(message)
                 raise GitHubError(f"GraphQL: {message[:300]}")
-            self.field_errors.append(f"{'.'.join(str(p) for p in err['path'])}: {err.get('message', '')[:200]}")
+            where = ".".join(str(p) for p in err["path"])
+            self.field_errors.append(f"{where}: {message[:200]}")
+            if not self.last_field_error or where == "repository":
+                self.last_field_error = f"{where}: {message[:200]}"
         return data or {}
+
+    def repository(self, data: dict) -> dict:
+        """The ``repository`` object of a response, or :class:`TransientError`.
+
+        A heavy query sometimes comes back with HTTP 200 and no repository at
+        all. That is worth another try, or a smaller request.
+        """
+        repository = data.get("repository")
+        if not isinstance(repository, dict):
+            raise TransientError("GitHub returned no repository data" + (f" ({self.last_field_error})" if self.last_field_error else ""))
+        return repository
 
     # -- REST --------------------------------------------------------------
 

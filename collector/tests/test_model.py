@@ -230,6 +230,53 @@ class StateTest(unittest.TestCase):
             self.assertEqual(model.association(raw), shown)
         self.assertEqual(self.analyse(assoc="FIRST_TIME_CONTRIBUTOR")["assoc"], "NONE")
 
+    def test_github_may_still_require_an_approving_review(self):
+        # Nobody owns the files: the gate is satisfied, GitHub is not.
+        unowned = self.analyse(files=["README.md"], decision="REVIEW_REQUIRED", gate=PASSED)
+        self.assertEqual(unowned["state"], "first_review")
+        self.assertEqual(unowned["hints"], ["没有需要批准的 owner，任何 maintainer 批准即可"])
+        # An owner without write access approved; a maintainer is still needed.
+        outside = self.analyse(reviews=[review("bob", "APPROVED", DAY)], decision="REVIEW_REQUIRED", gate=PASSED)
+        self.assertEqual(outside["state"], "reviewed")
+        self.assertEqual(outside["hints"], ["owner 已批齐，GitHub 还要求一个有写权限账号的批准"])
+        self.assertEqual(outside["ost"]["bob"]["st"], "ok")
+
+    def test_ready_prs_say_what_still_blocks_the_merge(self):
+        ready = self.analyse(reviews=[review("alice", "APPROVED", DAY)], gate=PASSED, unresolved=3, decision="CHANGES_REQUESTED")
+        self.assertEqual(ready["state"], "ready")
+        self.assertEqual(ready["hints"], ["3 个评论线程没解决", "还有审稿人要求修改"])
+
+    def test_a_request_for_a_waived_path_is_not_a_wait(self):
+        # dave owns the tests tree, but tests/ut is waived: GitHub still asks
+        # him, the gate does not. erin was asked without owning anything here.
+        rules = codeowners.parse_codeowners(
+            "# tests\n/tests/ @dave\n# SKIP(owner): /tests/ut/\n/release_notes/ @alice\n"
+        )
+        record = detail(
+            files=["tests/ut/a.py", "release_notes/fragments/1.yaml"],
+            requested=["dave", "erin"],
+            reviews=[review("alice", "APPROVED", DAY)],
+        )
+        pr = model.analyse(record, rules, NOW)
+        self.assertEqual(pr["owners"], ["alice"])
+        self.assertEqual(pr["pending"], {"erin": ["requested"]})
+        # Owning a waived path does not make dave an owner of the PR.
+        self.assertNotIn("dave", pr["ost"])
+
+    def test_a_request_the_pr_does_not_wait_on_is_not_a_wait(self):
+        # bob approved the file he owns with alice and carol: GitHub's request
+        # to alice is still open, but the PR does not wait for her.
+        done = self.analyse(files=["vllm_ascend/models/qwen3.py"], requested=["alice", "erin"], reviews=[review("bob", "APPROVED", DAY)])
+        self.assertEqual(done["pending"], {"erin": ["requested"]})
+        # A PR that is ready waits for nobody's review; what still blocks its
+        # merge is said next to the state instead.
+        ready = self.analyse(requested=["erin"], reviews=[review("alice", "APPROVED", DAY)], gate=PASSED)
+        self.assertEqual((ready["state"], ready["pending"]), ("ready", {}))
+        # While the PR waits, a person asked without owning anything is waited for.
+        waiting = self.analyse(requested=["erin"], reviews=[review("bob", "APPROVED", DAY)])
+        self.assertEqual(waiting["state"], "ci_trigger")
+        self.assertEqual(waiting["pending"], {"erin": ["requested"]})
+
     def test_record_fields(self):
         pr = self.analyse(**{"labels": ["ci-run", "documentation"], "add": 40, "del": 5, "nf": 3, "assoc": "MEMBER", "title": "Title"})
         self.assertEqual(pr["ageDays"], 10)

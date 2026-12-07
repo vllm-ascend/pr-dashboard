@@ -127,13 +127,22 @@ class MainTest(unittest.TestCase):
             self.assertEqual(len(second.closed_pages), 1)
             self.assertEqual(collect._read_json(os.path.join(state, collect.STATE_SYNC), {})["runs"], 2)
 
-            # Offline: the same page again without a single PR query.
+            # Offline: the same page again without asking GitHub for anything.
             before = collect._read_json(os.path.join(out, "prs.json"), {})
-            offline = self.canned()
-            offline.open_pages = offline.closed_pages = []
-            self.assertEqual(collect.main(["--state", state, "--out", out, "--offline"], client=offline), 0)
-            self.assertFalse([query for query in offline.queries if "pullRequest" in query])
+            unused = self.canned()
+
+            def refused(*args, **kwargs):
+                raise AssertionError("the offline run asked GitHub")
+
+            unused._send = refused
+            unused.file = refused
+            self.assertEqual(collect.main(["--state", state, "--out", out, "--offline"], client=unused), 0)
             self.assertEqual(collect._read_json(os.path.join(out, "prs.json"), {}), before)
+
+    def test_offline_needs_the_rosters_an_earlier_run_saved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state, out = os.path.join(tmp, "state"), os.path.join(tmp, "out")
+            self.assertEqual(collect.main(["--state", state, "--out", out, "--offline"]), 2)
 
     def test_a_pr_that_cannot_be_read_is_reported(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -169,6 +178,63 @@ class MainTest(unittest.TestCase):
             # What was read before the failure is on disk for the next run.
             self.assertEqual([record["n"] for record in collect._read_jsonl(os.path.join(state, collect.STATE_DETAIL)).values()], [1])
             self.assertEqual([row["n"] for row in collect._read_jsonl(os.path.join(state, collect.STATE_LIGHT)).values()], [1])
+
+    def test_an_answer_nobody_expected_costs_one_pr_not_the_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state, out = os.path.join(tmp, "state"), os.path.join(tmp, "out")
+            client = CannedClient(
+                nodes={1: pr_node(1), 3: pr_node(3)},
+                open_pages=[[light_node(1), light_node(3, mergeable="CONFLICTING")]],
+                closed_pages=[[]],
+                files={collect.CODEOWNERS_PATH: (CODEOWNERS, "co"), collect.CONTRIBUTORS_PATH: (CONTRIBUTORS, "cb")},
+            )
+            original = client._send
+
+            def breaking(url, payload=None):
+                if "pullRequest(number: 3)" in payload["query"]:
+                    raise KeyError("repository")
+                return original(url, payload)
+
+            client._send = breaking
+            self.assertEqual(collect.main(["--state", state, "--out", out], client=client), 0)
+            summary = self.load(out, "summary.json")
+            self.assertEqual([pr["n"] for pr in self.load(out, "prs.json")], [1])
+            # PR 3 is outside the counted set, so the page is complete without it.
+            self.assertTrue(summary["complete"])
+
+    def test_a_defect_in_one_phase_keeps_what_the_phases_before_it_read(self):
+        from unittest import mock
+
+        read = collect.fetch.fetch_details
+        cases = [
+            # The phase that breaks, what the page says, what is still published.
+            (1, ["计入的 PR 没有读完", "1 个计入的 PR 还没有读到完整数据"], []),
+            (3, ["范围外的 PR 没有读完"], [1]),
+        ]
+        for broken, expected, published in cases:
+            with self.subTest(broken=broken), tempfile.TemporaryDirectory() as tmp:
+                state, out = os.path.join(tmp, "state"), os.path.join(tmp, "out")
+                client = CannedClient(
+                    nodes={1: pr_node(1), 3: pr_node(3)},
+                    open_pages=[[light_node(1), light_node(3, mergeable="CONFLICTING")]],
+                    closed_pages=[[]],
+                    files={collect.CODEOWNERS_PATH: (CODEOWNERS, "co"), collect.CONTRIBUTORS_PATH: (CONTRIBUTORS, "cb")},
+                )
+
+                def leaking(client, numbers, now, log):
+                    if broken in numbers:
+                        raise KeyError("repository")
+                    return read(client, numbers, now, log)
+
+                with mock.patch.object(collect.fetch, "fetch_details", leaking):
+                    self.assertEqual(collect.main(["--state", state, "--out", out], client=client), 0)
+                summary = self.load(out, "summary.json")
+                self.assertEqual([pr["n"] for pr in self.load(out, "prs.json")], published)
+                self.assertFalse(summary["complete"])
+                self.assertEqual(len(summary["notes"]), len(expected))
+                for note, text in zip(summary["notes"], expected):
+                    self.assertIn(text, note)
+                self.assertEqual([row["n"] for row in collect._read_jsonl(os.path.join(state, collect.STATE_LIGHT)).values()], [1, 3])
 
     def test_no_token_is_an_error(self):
         self.assertEqual(collect.main(["--state", "/tmp/unused-state", "--out", "/tmp/unused-out"]), 2)

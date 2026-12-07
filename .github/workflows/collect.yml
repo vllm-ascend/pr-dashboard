@@ -33,7 +33,9 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # The Collect step stops itself before the job is cancelled, so that the
+    # step below still runs and a run that ran out of time hands over what it read.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
 
@@ -47,23 +49,42 @@ jobs:
           fi
 
       - name: Collect
+        timeout-minutes: 75
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 -m collector.collect --state state --out site/data
 
+      # Also after a failed or timed-out Collect: the next run would otherwise
+      # start cold again and read everything a second time.
       - name: Keep the state for the next run
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          if [ -z "$(ls -A state 2>/dev/null)" ]; then
+            echo "Nothing was read yet."
+            exit 0
+          fi
           cd state
           git init -q -b data .
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
+          git add -A -- . ':!*.tmp'
+          if git diff --cached --quiet; then
+            echo "The state did not change."
+            exit 0
+          fi
           git commit -q -m "State after run ${GITHUB_RUN_ID}"
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 --wrap=0)
           git -c http.https://github.com/.extraheader="AUTHORIZATION: basic ${auth}" push --force "https://github.com/${GITHUB_REPOSITORY}.git" data:data
+
+      # The deploy job runs on another runner: the site travels there as this
+      # artifact, which the deployment finds by its name in this run.
+      - name: Pack the site
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
 
   deploy:
     needs: collect
@@ -72,11 +93,6 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Upload the site
-        uses: actions/upload-pages-artifact@v5
-        with:
-          path: site
-
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5

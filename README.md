@@ -15,11 +15,14 @@
 | 状态 | 含义 |
 |---|---|
 | 待作者修改 | 有审稿人要求修改，作者之后没有推新提交 |
-| 待首审 / 已审未批 | 名下文件的 owner 还没批齐；按有没有人（非机器人、非作者）审过区分 |
-| 待触发 CI | owner 已批齐，但最新提交没跑过 E2E，需要 maintainer 打标签或用 `/run` |
+| 待首审 / 已审未批 | 名下文件的 owner 还没批齐，或者 GitHub 还缺一个算数的批准；按有没有人（非机器人、非作者）审过区分 |
+| 待触发 CI | owner 已批齐，但最新提交没跑过 E2E，需要 maintainer 打标签或 `/run` |
 | CI 进行中 | ci-gate 还没出结果 |
 | CI 未过 | ci-gate 没过，而且不是因为缺标签 |
-| 待合并 | ci-gate 通过 |
+| 待合并 | 审批和 ci-gate 都过了 |
+
+GitHub 的合并规则比门禁脚本多两条：要有一个有写权限账号的批准（改动全是不需要 owner 批准的路径时也一样），所有评论线程要标记为已解决。
+缺批准的 PR 记在“待首审 / 已审未批”里并注明原因；评论线程没解决的 PR 仍是“待合并”，但在状态下面写出还有几条没解决。
 
 **“该谁审”**与仓库的合并门禁同一套规则（`codeowner_gate.py`）：一个文件的 CODEOWNERS owner 是所有匹配规则的并集，
 每个文件有任一 owner 批准即算通过，任一 owner 要求修改会拦住，作者自己的 review 不算，
@@ -34,7 +37,8 @@ run-selected-tests 都没有失败，并且 PR 没有 `ready-precise` / `main2ma
 
 - 等 owner 批：他名下的文件还没人批；只有他一个 owner 时标“唯一 owner”。
 - 等重看：他审过，作者之后又推了新提交。
-- 被点名未响应：有人请求他 review，他还没审。GitHub 会自动请求全部 code owner，所以已经属于“等 owner 批”的不再重复记这一项，它只统计被单独点名的人。
+- 被点名未响应：有人请求他 review，他还没审。有几种点名不算：GitHub 会自动请求全部 code owner，所以已经属于“等 owner 批”的不再重复记这一项；
+  门禁声明不需要批准的路径（`SKIP(owner)`）引来的自动点名不算；名下的文件已被共同 owner 批准、PR 已经可以合并的，也不算——这两种情况 PR 并不在等他。
 
 **两张人表是两个独立维度**，不打分、不排名：
 
@@ -61,6 +65,9 @@ GitHub API ──采集器──> state（data 分支）──> site/data/*.json
 **成本**：一次运行约 100 个 GraphQL 点（GitHub Actions 自带的 token 每小时 1,000 点）。冷启动约 400 点。
 采集器给自己留了 150 点的余量，用完就停下，把已经读到的先发布，下一次运行接着补；页面顶部会提示“这次采集不完整”。
 
+**失败时**：每个阶段结束都会把读到的状态存回 `data` 分支。GitHub 偶尔会对一个很重的查询返回不完整的结果，
+这样的 PR 记为“这次没读到”，沿用上一次的数据；采集中途失败或超时，已读到的状态照样保留，页面不更新，下一次运行接着读。
+
 ## 本地开发
 
 ```bash
@@ -69,6 +76,9 @@ python3 -m unittest discover -s collector/tests -t .
 
 # 采集一次。--only-counted 只读计入的 PR，适合本地试跑
 GH_TOKEN=$(gh auth token) python3 -m collector.collect --state .state --out site/data --only-counted
+
+# 改了口径（状态判定、统计）之后不调接口，用已保存的状态重新生成页面数据
+python3 -m collector.collect --state .state --out site/data --offline
 
 # 预览。页面用 fetch 读数据，需要从 http 打开，直接双击文件不行
 python3 -m http.server 8000 --directory site
@@ -80,7 +90,7 @@ python3 -m http.server 8000 --directory site
 
 - `/ignore-owner` 豁免没有建模：被豁免的 PR 仍按“等 owner 批”显示。
 - “作者最后一次推送”取最近几个提交的最晚提交时间。来自 fork 的提交没有推送时间。
-- 一个 PR 改动超过 100 个文件或 100 条 review 时会分页读完；超过 1000 条 review 的只读最近 1000 条。
+- 一个 PR 改动超过 100 个文件或 100 条 review 时会分页读完；超过 1000 条 review 的只读最近 1000 条。评论线程只看前 100 条。
 - 审稿人要求修改之后、作者把已有的旧提交重新推上来（没有新提交）的情况，仍会显示“待作者修改”。
 
 ## 第三方

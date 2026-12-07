@@ -141,6 +141,22 @@ def resolve_owners(rules: list[Rule], path: str) -> tuple[list[str], bool]:
     return owners, skipped
 
 
+def owners_ignoring_waivers(rules: list[Rule], path: str) -> list[str]:
+    """Owners of ``path`` going by the active rules alone.
+
+    GitHub does not read the ``SKIP(owner)`` markers: it still asks these
+    owners to review a change to the path, although the gate needs nobody's
+    approval for it.
+    """
+    owners: list[str] = []
+    for rule in rules:
+        if rule.status == "active" and rule.owners and pattern_matches(rule.pattern, path):
+            for owner in rule.owners:
+                if owner not in owners:
+                    owners.append(owner)
+    return owners
+
+
 def section_of(rules: list[Rule], path: str) -> str:
     """Section of the most specific active rule with owners that matches ``path``."""
     found = ""
