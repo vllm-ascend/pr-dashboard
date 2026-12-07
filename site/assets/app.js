@@ -7,8 +7,8 @@
   var REPO = 'https://github.com/vllm-project/vllm-ascend';
   var BOARD = 'https://github.com/wangxiyuan/vllm-ascend-pr-dashboard';
   var ACTIONS_URL = BOARD + '/actions';
-  // 两个采集周期没有新数据，就提示可能过期
-  var STALE_AFTER_CYCLES = 2;
+  // 连续两个采集周期都没有新数据才提示可能过期：每轮要跑十几分钟，定时任务本身也可能被 GitHub 延迟，偶尔漏一轮不算异常
+  var STALE_AFTER_CYCLES = 3;
   var SLOW_AFTER_MS = 15000;
 
   var STATES = {

@@ -9,8 +9,8 @@ name: Collect and publish
 
 on:
   schedule:
-    # Every three hours, a little past the hour to stay clear of the rush.
-    - cron: "25 */3 * * *"
+    # Every hour, a little past the hour to stay clear of the rush.
+    - cron: "25 * * * *"
   workflow_dispatch:
   push:
     branches: [main]

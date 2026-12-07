@@ -3,7 +3,7 @@
 公开的 GitHub Pages 看板：<https://wangxiyuan.github.io/vllm-ascend-pr-dashboard/>
 
 回答三个问题：积压卡在哪一环、每个 PR 该谁审、每个 codeowner 和 maintainer 是否在响应。
-数据由 GitHub Actions 每 3 小时采集一次，页面是纯静态的，看的人不需要登录，也不需要 token。
+数据由 GitHub Actions 每小时采集一次，页面是纯静态的，看的人不需要登录，也不需要 token。
 
 ## 口径
 
@@ -59,7 +59,7 @@ GitHub API ──采集器──> state（data 分支）──> site/data/*.json
 
 - `collector/`：只用 Python 标准库。每次运行先轻量扫一遍全部 open PR，再按需读明细，
   最后补读最近有更新的已关闭 PR。读过的内容保存在 `data` 分支上，每次运行整体重写为一个提交。
-- `.github/workflows/collect.yml`：定时（每 3 小时）、手动，或 `main` 上影响页面和采集器的改动触发采集，然后发布。
+- `.github/workflows/collect.yml`：定时（每小时）、手动，或 `main` 上影响页面和采集器的改动触发采集，然后发布。
 - `site/`：静态页面，只读取两个 JSON，没有后端。
 
 **成本**：一次运行约 100 个 GraphQL 点（GitHub Actions 自带的 token 每小时 1,000 点）。冷启动约 400 点。
