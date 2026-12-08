@@ -168,10 +168,10 @@
     }).join('') + '</ul>';
   }
   function scopeHtml() {
-    var s = SUM.scope, total = s.open;
-    var segs = [['draft', 'draft', 'ex-draft'], ['old', '超过 ' + SUM.windowDays + ' 天', 'ex-old'], ['conflict', '合并冲突', 'ex-conflict'], ['counted', '纳入统计', 'in']];
-    return '<div class="scope"><div class="scope-hero"><span class="v num">' + fmt(s.counted) + '</span><span class="k">个 PR 纳入统计，open 共 ' + fmt(total) + ' 个</span></div><div>' +
-      '<div class="scope-bar" role="img" aria-label="' + fmt(total) + ' 个 open PR 中，draft ' + fmt(s.draft) + ' 个、创建超过 ' + SUM.windowDays + ' 天 ' + fmt(s.old) + ' 个、有合并冲突 ' + fmt(s.conflict) + ' 个被排除，其余 ' + fmt(s.counted) + ' 个纳入统计">' +
+    var s = SUM.scope, total = s.open, days90 = SUM.windowDays + ' 天';
+    var segs = [['counted', '待处理', 'in'], ['draft', 'draft', 'ex-draft'], ['conflict', '合并冲突', 'ex-conflict'], ['old', '超过 ' + days90, 'ex-old']];
+    return '<div class="scope"><div class="scope-hero"><span class="v num">' + fmt(s.counted) + '</span><span class="k">个 PR 待处理，open 共 ' + fmt(total) + ' 个</span></div><div>' +
+      '<div class="scope-bar" role="img" aria-label="' + fmt(total) + ' 个 open PR 中，待处理 ' + fmt(s.counted) + ' 个、draft ' + fmt(s.draft) + ' 个、有合并冲突 ' + fmt(s.conflict) + ' 个、创建超过 ' + days90 + ' ' + fmt(s.old) + ' 个">' +
       segs.map(function (x) { return '<span class="' + x[2] + '" style="flex:' + s[x[0]] + ' 1 0"><span>' + x[1] + ' <b class="num">' + fmt(s[x[0]]) + '</b></span></span>'; }).join('') + '</div>' +
       (s.unknown ? '<p class="note">另有 ' + fmt(s.unknown) + ' 个 PR 的合并状态尚未确定，下次更新时归类。</p>' : '') + '</div></div>';
   }
@@ -183,7 +183,7 @@
   }
   function statesHtml() {
     var c = stateCounts(), t = PRS.length, waiting = c.first_review + c.reviewed;
-    var bar = '<div class="state-bar" role="img" aria-label="计入的 ' + t + ' 个 PR 按状态分布：' + ORDER.map(function (s) { return STATES[s].label + ' ' + c[s] + ' 个'; }).join('，') + '">' +
+    var bar = '<div class="state-bar" role="img" aria-label="待处理的 ' + t + ' 个 PR 按状态分布：' + ORDER.map(function (s) { return STATES[s].label + ' ' + c[s] + ' 个'; }).join('，') + '">' +
       ORDER.map(function (s) { return '<span style="width:' + (c[s] / t * 100).toFixed(2) + '%;background:var(--' + TOK[STATES[s].g] + ')"></span>'; }).join('') + '</div>';
     var leg = '<ul class="legend">' + ORDER.map(function (s) {
       return '<li><a href="' + q('queue', { state: s }) + '">' + dot(STATES[s].g) + '<span>' + STATES[s].label + '</span><span class="n num">' + fmt(c[s]) + '</span><span class="p num">' + pct(c[s], t) + '%</span></a></li>';
@@ -222,8 +222,8 @@
   }
   function areasHtml() {
     var rows = areaStats().slice(0, 15);
-    if (!rows.length) return '<p class="note">暂无纳入统计的 PR。</p>';
-    return '<div class="tbl-wrap"><table><thead><tr><th scope="col">区域</th><th scope="col">owner</th><th class="n" scope="col">纳入</th><th class="n" scope="col">待 owner 批准</th><th class="n" scope="col">最长等待</th></tr></thead><tbody>' +
+    if (!rows.length) return '<p class="note">暂无待处理的 PR。</p>';
+    return '<div class="tbl-wrap"><table><thead><tr><th scope="col">区域</th><th scope="col">owner</th><th class="n" scope="col">待处理</th><th class="n" scope="col">待 owner 批准</th><th class="n" scope="col">最长等待</th></tr></thead><tbody>' +
       rows.map(function (r) {
         var os = areaOwners(r.area);
         var chips = os.slice(0, 4).map(function (o) { return '<a class="chip" href="' + q('queue', { area: r.area, pending: o }) + '">@' + esc(o) + '</a>'; }).join('') + (os.length > 4 ? '<span class="more">+' + (os.length - 4) + '</span>' : '');
@@ -391,7 +391,7 @@
       html += '<div class="tbl-wrap" data-od-id="queue-table"><table>' + (pend ? '<thead><tr>' + thSort('number', 'PR', f, 'sticky-col') + '<th scope="col">待处理原因</th>' + thSort('wait', '已等待', f, 'n') + '<th scope="col">状态</th><th scope="col">相关文件</th><th scope="col">作者</th><th scope="col">ci-gate</th>' + thSort('size', '改动规模', f, 'n') + '</tr></thead>' : normalHead(f)) +
         '<tbody>' + rows.map(function (pr) { return pend ? pendRow(pr, f.pending) : normalRow(pr); }).join('') + '</tbody></table></div>' + pager(f, total, pages);
     }
-    paint(el, 'q-body', '<p class="lede">纳入统计的全部 PR。</p>' + filterBar(f), html, keepBar);
+    paint(el, 'q-body', '<p class="lede">待处理的全部 PR。</p>' + filterBar(f), html, keepBar);
   }
 
   // ===== Codeowner 与 Maintainer 两张人表 =====
@@ -444,7 +444,7 @@
           '<td class="n">' + (r.oldest ? days(r.oldest) : '<span class="dash">—</span>') + '</td><td class="n">' + r.rules + '</td>' +
           ratioCell(r.responded, r.touched) + '<td class="n">' + dur(r.resp) + '</td><td class="n">' + r.requested + '</td></tr>';
       }).join('') + '</tbody></table></div>' : emptyBox('无符合条件的 owner', '请调整搜索条件。', '<button type="button" class="btn dark" data-act="clear">清除筛选</button>');
-    paint(el, 'c-body', bar, html + '<p class="note">介入比例：名下纳入统计的 PR 中已提交 review 的比例。首次评审中位时长：PR 创建到其首次 review 的中位时长。</p>', keepBar);
+    paint(el, 'c-body', bar, html + '<p class="note">介入比例：名下待处理的 PR 中已提交 review 的比例。首次评审中位时长：PR 创建到其首次 review 的中位时长。</p>', keepBar);
   }
   function renderMaintainers(el, p, keepBar) {
     if (!PRS.length && !SUM.people.maintainers.length) { el.innerHTML = noDataBox(); return; }

@@ -219,7 +219,7 @@ class MainTest(unittest.TestCase):
             self.assertEqual(self.load(out, "prs.json"), [])
             self.assertFalse(summary["complete"])
             self.assertEqual(len(summary["notes"]), 1)
-            self.assertIn("1 个计入的 PR", summary["notes"][0])
+            self.assertIn("1 个待处理的 PR", summary["notes"][0])
 
     def test_a_closed_history_that_cannot_be_read_does_not_cost_the_run(self):
         from ..github import GitHubError
@@ -270,7 +270,7 @@ class MainTest(unittest.TestCase):
         read = collect.fetch.fetch_details
         cases = [
             # The phase that breaks, what the page says, what is still published.
-            (1, ["计入的 PR 未读取完整", "1 个计入的 PR 尚无完整数据"], []),
+            (1, ["待处理的 PR 未读取完整", "1 个待处理的 PR 尚无完整数据"], []),
             (3, ["范围外的 PR 未读取完整"], [1]),
         ]
         for broken, expected, published in cases:

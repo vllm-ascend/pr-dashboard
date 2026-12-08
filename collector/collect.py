@@ -396,7 +396,7 @@ def gather(client, args, state_dir: str, detail: dict, closed: dict, now: int, c
         first = first[: args.max_details]
     if args.only_counted:
         rest = []
-    records, failed, out_of_budget = _read_details(client, first, "计入的 PR 未读取完整", problems)
+    records, failed, out_of_budget = _read_details(client, first, "待处理的 PR 未读取完整", problems)
     log.info("counted PRs read: %d, failed: %d", len(records), len(failed))
     detail = _keep_reads(detail, records, by_number, now)
     _checkpoint(state_dir, detail=detail)
@@ -513,9 +513,9 @@ def main(argv: list[str] | None = None, client: GitHubClient | None = None) -> i
     if problems:
         notes.append("本轮采集未完成（" + "，".join(problems) + "），未读取部分沿用上一轮数据。")
     if stale:
-        notes.append(f"{len(stale)} 个计入的 PR 本轮未读取，沿用上一轮数据。")
+        notes.append(f"{len(stale)} 个待处理的 PR 本轮未读取，沿用上一轮数据。")
     if missing:
-        notes.append(f"{len(missing)} 个计入的 PR 尚无完整数据，暂未列入队列。")
+        notes.append(f"{len(missing)} 个待处理的 PR 尚无完整数据，暂未列入队列。")
 
     # 4. The two files the page reads.
     names = display_names(detail, closed, light, codeowners_text, committers)
