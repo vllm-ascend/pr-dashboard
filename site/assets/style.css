@@ -102,6 +102,9 @@ main{padding-top:var(--s-7);padding-bottom:var(--s-9)}
 .dot[data-g="fail"]{background:var(--danger)}
 .dot[data-g="ok"]{background:var(--success)}
 .dot[data-g="first_review"]{background:var(--c-first-review)}
+.dot[data-g="pending"],.state-bar .i-pending{background:var(--warn)}
+.dot[data-g="info"],.state-bar .i-info{background:var(--c-author)}
+.dot[data-g="discuss"],.state-bar .i-discuss{background:var(--success)}
 .dot[data-g="reviewed"]{background:var(--c-reviewed)}
 .dot[data-g="author"]{background:var(--c-author)}
 .dot[data-g="ci_trigger"]{background:var(--c-trigger)}
