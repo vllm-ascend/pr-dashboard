@@ -28,7 +28,7 @@ from collections import Counter
 if __package__ in (None, ""):  # python3 collector/collect.py
     raise SystemExit("Run it as a module from the repository root: python3 -m collector.collect --help")
 
-from . import codeowners, fetch, model, roster, stats
+from . import codeowners, fetch, history, model, roster, stats
 from .github import BudgetExhausted, GitHubClient, GitHubError
 
 DEFAULT_OWNER = "vllm-project"
@@ -41,6 +41,7 @@ STATE_LIGHT = "light.json"
 STATE_FETCHED = "fetched.json"
 STATE_SYNC = "sync.json"
 STATE_ROSTERS = "rosters.json"
+STATE_MONTHS = "months.json"
 # What a state written before the per-PR files is made of.
 LEGACY_FILES = ("light.jsonl", "detail.jsonl", "closed.jsonl")
 OUT_SUMMARY = "summary.json"
@@ -276,6 +277,7 @@ def build(
     maintainers: list[str],
     names: dict[str, str],
     counts: dict,
+    months: list[dict],
 ) -> tuple[list[dict], dict]:
     """The PR list and the summary the dashboard reads."""
     cutoff_ms = cutoff_ms_of(now)
@@ -321,6 +323,7 @@ def build(
         "notes": counts["notes"],
         "scope": stats.scope_counts(light, cutoff_ms, len(prs)),
         "flow": stats.weekly_flow(starts, light, closed_records),
+        "months": months,
         "areas": [
             {"area": section, "owners": owners}
             for section, owners in codeowners.section_owners(rules).items()
@@ -527,7 +530,21 @@ def main(argv: list[str] | None = None, client: GitHubClient | None = None) -> i
         "codeowners_sha": codeowners_sha,
         "committers_sha": contributors_sha,
     }
-    prs, summary = build(now, light, detail, closed, rules, maintainers, names, counts)
+    # Monthly counts reach back a year, further than the closed PRs read above,
+    # so they come from the search API. When that cannot be read, the last
+    # counts saved are used.
+    months_path = os.path.join(args.state, STATE_MONTHS)
+    months = _read_json(months_path, [])
+    if not args.offline:
+        try:
+            months = history.monthly_flow(client, now, log.info)
+            _write_json(months_path, months)
+        except GitHubError as err:
+            log.warning("the monthly counts could not be read: %s", str(err)[:160])
+            if not months:
+                notes.append("月度数据暂缺")
+
+    prs, summary = build(now, light, detail, closed, rules, maintainers, names, counts, months)
     _write_json(os.path.join(args.out, OUT_PRS), prs)
     _write_json(os.path.join(args.out, OUT_SUMMARY), summary)
     log.info("states: %s", ", ".join(f"{model.STATES[state]} {n}" for state, n in sorted(Counter(pr["state"] for pr in prs).items(), key=lambda item: model.STATE_ORDER.index(item[0]))))

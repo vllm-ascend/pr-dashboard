@@ -220,11 +220,18 @@ class CannedClient(GitHubClient):
         self.closed_pages = list(closed_pages or [])
         self.files = files or {}
         self.mergeable_states = mergeable or {}
+        # Answers to the search API, in the order asked; 0 once used up.
+        self.search_counts: list[int] = []
+        self.searches: list[str] = []
         self.queries: list[str] = []
         self.rate = {"limit": 5000, "cost": 1, "remaining": 5000, "resetAt": "x"}
 
     def file(self, path, ref):
         return self.files[path]
+
+    def search_count(self, query):
+        self.searches.append(query)
+        return self.search_counts.pop(0) if self.search_counts else 0
 
     def _send(self, url, payload=None):
         self._check_budget()  # the real _send starts with the same guard

@@ -141,7 +141,7 @@
     if (MODE === 'error') el.innerHTML = errorBox();
     else if (MODE === 'loading') { el.innerHTML = skeletonFor(r.tab); startSlow(); }
     else if (!PRS.length && r.tab === 'overview') el.innerHTML = noDataBox();
-    else if (r.tab === 'overview') renderOverview(el);
+    else if (r.tab === 'overview') renderOverview(el, p);
     else if (r.tab === 'queue') renderQueue(el, p, keepBars);
     else if (r.tab === 'codeowners') renderCodeowners(el, p, keepBars);
     else renderMaintainers(el, p, keepBars);
@@ -158,7 +158,7 @@
 
   // ===== 概览 =====
   function block(id, title, body) { return '<section class="block" id="' + id + '" tabindex="-1" data-od-id="' + id + '"><h3>' + title + '</h3>' + body + '</section>'; }
-  var JUMPS = [['scope', '统计范围'], ['state', '状态分布'], ['flow', '每周 PR 数量'], ['dist', '分布'], ['areas', '积压区域']];
+  var JUMPS = [['scope', '统计范围'], ['state', '状态分布'], ['flow', 'PR 数量'], ['dist', '分布'], ['areas', '积压区域']];
   function jumpList() { return '<nav class="jump" aria-label="概览页的区块" data-od-id="overview-jump"><span>本页：</span>' + JUMPS.map(function (j) { return '<a href="' + q('overview', { at: j[0] }) + '">' + j[1] + '</a>'; }).join('') + '</nav>'; }
   function barList(items) {
     var max = Math.max.apply(null, items.map(function (it) { return it.n; })) || 1;
@@ -190,27 +190,36 @@
     }).join('') + '</ul>';
     return '<div class="cols"><div data-od-id="overview-states"><p class="sub-h">共 ' + fmt(t) + ' 个，其中 ' + fmt(waiting) + ' 个（' + pct(waiting, t) + '%）待 owner 批准。</p>' + bar + leg + '</div>' + ageHtml() + '</div>';
   }
-  function flowHtml(W) {
-    var flow = SUM.flow, n = flow.length, H = 220, L = 36, B = 24, top = 8, gw = (W - L - 8) / n, bw = Math.max(5, Math.min(16, (gw - 8) / 3));
-    var topVal = 1; flow.forEach(function (w) { topVal = Math.max(topVal, w.created, w.merged, w.closed); });
-    var step = topVal <= 400 ? 100 : topVal <= 1000 ? 200 : topVal <= 2000 ? 500 : 1000, max = Math.ceil(topVal / step) * step, ticks = [], v;
+  var PERIODS = { week: { label: '每周', other: 'month' }, month: { label: '每月', other: 'week' } };
+  function flowHtml(W, period) {
+    var monthly = period === 'month', rows = (monthly ? SUM.months : SUM.flow) || [], n = rows.length;
+    if (!n) return '<p class="note">暂无数据。</p>';
+    var H = 220, L = 44, B = 24, top = 8, gw = (W - L - 8) / n, bw = Math.max(5, Math.min(monthly ? 26 : 16, (gw - 8) / 3));
+    var topVal = 1; rows.forEach(function (w) { topVal = Math.max(topVal, w.created, w.merged, w.closed); });
+    var step = topVal <= 400 ? 100 : topVal <= 1000 ? 200 : topVal <= 2000 ? 500 : topVal <= 5000 ? 1000 : 2000, max = Math.ceil(topVal / step) * step, ticks = [], v;
     for (v = 0; v <= max; v += step) ticks.push(v);
     function y(x) { return H - B - (x / max) * (H - B - top); }
-    var s = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="近 13 周每周新建、合并、关闭未合并的 PR 数。最近一周新建 ' + fmt(flow[n - 1].created) + ' 个，合并 ' + fmt(flow[n - 1].merged) + ' 个，关闭未合并 ' + fmt(flow[n - 1].closed) + ' 个。">';
+    function labelOf(r) { return monthly ? r.m : monthDay(Date.parse(r.d)); }
+    var last = rows[n - 1], what = monthly ? '近 12 个月每月' : '近 13 周每周', unit = monthly ? '月' : '周';
+    var s = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + what + '新建、合并、关闭未合并的 PR 数。最近一' + unit + '新建 ' + fmt(last.created) + ' 个，合并 ' + fmt(last.merged) + ' 个，关闭未合并 ' + fmt(last.closed) + ' 个。">';
     ticks.forEach(function (x) {
       s += '<line x1="' + L + '" x2="' + (W - 8) + '" y1="' + y(x).toFixed(1) + '" y2="' + y(x).toFixed(1) + '" stroke="var(--border)"/><text x="' + (L - 6) + '" y="' + (y(x) + 4).toFixed(1) + '" text-anchor="end" font-size="12" fill="var(--fg-3)">' + fmt(x) + '</text>';
     });
-    flow.forEach(function (w, i) {
-      var x0 = L + i * gw + (gw - bw * 3 - 4) / 2, cx = L + i * gw + gw / 2, label = monthDay(Date.parse(w.d)) + ' 当周';
+    rows.forEach(function (w, i) {
+      var x0 = L + i * gw + (gw - bw * 3 - 4) / 2, cx = L + i * gw + gw / 2, label = labelOf(w) + (monthly ? '' : ' 当周');
       s += '<rect x="' + x0.toFixed(1) + '" y="' + y(w.created).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + (H - B - y(w.created)).toFixed(1) + '" fill="var(--fg)"><title>' + label + ' 新建 ' + fmt(w.created) + '</title></rect>';
       s += '<rect x="' + (x0 + bw + 2).toFixed(1) + '" y="' + y(w.merged).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + (H - B - y(w.merged)).toFixed(1) + '" fill="var(--success)"><title>' + label + ' 合并 ' + fmt(w.merged) + '</title></rect>';
       s += '<rect x="' + (x0 + bw * 2 + 4).toFixed(1) + '" y="' + y(w.closed).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + (H - B - y(w.closed)).toFixed(1) + '" fill="var(--fg-disabled)"><title>' + label + ' 关闭未合并 ' + fmt(w.closed) + '</title></rect>';
-      if (i % 2 === 0) s += '<text x="' + cx.toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle" font-size="12" fill="var(--fg-3)">' + monthDay(Date.parse(w.d)) + '</text>';
+      s += '<text x="' + cx.toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle" font-size="12" fill="var(--fg-3)">' + labelOf(w) + '</text>';
     });
     var tc = 0, tm = 0, tcl = 0;
-    flow.forEach(function (w) { tc += w.created; tm += w.merged; tcl += w.closed; });
-    return '<div class="chart">' + s + '</svg></div><ul class="key"><li><i style="background:var(--fg)"></i>新建</li><li><i style="background:var(--success)"></i>合并</li><li><i style="background:var(--fg-disabled)"></i>关闭但未合并</li></ul>' +
-      '<p class="note">近 13 周新建 ' + fmt(tc) + ' 个，合并 ' + fmt(tm) + ' 个，关闭未合并 ' + fmt(tcl) + ' 个，净增 ' + fmt(tc - tm - tcl) + ' 个。周从周一起算，最近一周未结束。</p>';
+    rows.forEach(function (w) { tc += w.created; tm += w.merged; tcl += w.closed; });
+    return '<div class="chart">' + s + '</svg></div><ul class="key"><li><i style="background:var(--fg)"></i>新建</li><li><i style="background:var(--success)"></i>合并</li><li><i style="background:var(--fg-disabled)"></i>关闭未合并</li></ul>' +
+      '<p class="note">' + what + '新建 ' + fmt(tc) + ' 个，合并 ' + fmt(tm) + ' 个，关闭未合并 ' + fmt(tcl) + ' 个，净增 ' + fmt(tc - tm - tcl) + ' 个。' + (monthly ? '按 UTC 月份，最近一个月未结束。' : '周从周一起算，最近一周未结束。') + '</p>';
+  }
+  function flowSwitch(period) {
+    var other = PERIODS[period].other;
+    return '<div class="block-head"><h3>PR 数量</h3><div class="seg" role="group" aria-label="统计周期"><button type="button" aria-pressed="' + (period === 'week') + '" data-act="period" data-p="week">每周</button><button type="button" aria-pressed="' + (period === 'month') + '" data-act="period" data-p="month">每月</button></div></div>';
   }
   function distHtml() {
     var as = ASSOC_ORDER.map(function (k) { return { label: ASSOC_LABEL[k], n: PRS.filter(function (p) { return p.assoc === k; }).length, href: hrefFor('queue', { assoc: k }) }; });
@@ -230,11 +239,12 @@
         return '<tr><td><a href="' + q('queue', { area: r.area }) + '">' + esc(r.area) + '</a></td><td><div class="owners nowrap">' + chips + '</div></td><td class="n">' + fmt(r.n) + '</td><td class="n">' + fmt(r.wait) + '</td><td class="n">' + days(r.oldest) + '</td></tr>';
       }).join('') + '</tbody></table></div><p class="note">区域取自 CODEOWNERS 的分区。</p>';
   }
-  function renderOverview(el) {
+  function renderOverview(el, p) {
+    var period = p.period === 'month' ? 'month' : 'week';
     el.innerHTML = jumpList() +
       block('overview-scope', '统计范围', scopeHtml()) +
       block('overview-state', '状态分布', statesHtml()) +
-      block('overview-flow', '每周 PR 数量', flowHtml(Math.max(320, el.clientWidth))) +
+      '<section class="block" id="overview-flow" tabindex="-1" data-od-id="overview-flow">' + flowSwitch(period) + flowHtml(Math.max(320, el.clientWidth), period) + '</section>' +
       block('overview-dist', '分布', distHtml()) +
       block('overview-areas', '积压区域（前 15）', areasHtml());
   }
@@ -518,6 +528,7 @@
       render();
       return;
     }
+    if (act === 'period') { p.period = b.getAttribute('data-p'); go(route.tab, p, false); return; }
     if (act === 'window') { p.window = b.getAttribute('data-w'); go(route.tab, p, false); return; }
     if (act === 'sort') {
       key = b.getAttribute('data-key');

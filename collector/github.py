@@ -195,6 +195,14 @@ class GitHubClient:
             raise GitHubError(f"{path} on {ref} is not a file")
         return base64.b64decode(body["content"]).decode("utf-8"), body["sha"]
 
+    def search_count(self, query: str) -> int:
+        """How many issues and pull requests match ``query``."""
+        url = API_ROOT + "/search/issues?per_page=1&q=" + urllib.parse.quote(query)
+        body = json.loads(self._send(url))
+        if not isinstance(body, dict) or "total_count" not in body:
+            raise GitHubError("the search API returned no count")
+        return body["total_count"]
+
     def retry(self, action, tries: int = 3, delays: tuple[int, ...] = (5, 20)):
         """Run ``action`` again after a transient failure, at most ``tries`` times."""
         for attempt in range(tries):

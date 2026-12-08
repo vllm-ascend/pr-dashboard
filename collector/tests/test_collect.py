@@ -6,7 +6,7 @@ import os
 import tempfile
 import unittest
 
-from .. import collect
+from .. import collect, history
 from .helpers import CODEOWNERS, CONTRIBUTORS, DAY, HOUR, NOW, CannedClient, ago, closed_node, detail, light_node, pr_node, review_node
 
 
@@ -142,6 +142,14 @@ class StateFilesTest(unittest.TestCase):
 
 
 class MainTest(unittest.TestCase):
+    def setUp(self):
+        # The real pause keeps the search API under its 30 requests a minute.
+        self.old_pause = history.SEARCH_PAUSE_SECONDS
+        history.SEARCH_PAUSE_SECONDS = 0
+
+    def tearDown(self):
+        history.SEARCH_PAUSE_SECONDS = self.old_pause
+
     @staticmethod
     def load(out, name):
         with open(os.path.join(out, name), encoding="utf-8") as handle:
@@ -297,6 +305,40 @@ class MainTest(unittest.TestCase):
                 for note, text in zip(summary["notes"], expected):
                     self.assertIn(text, note)
                 self.assertEqual([row["n"] for row in collect.load_state(state)[0]], [1, 3])
+
+    def test_monthly_counts_come_from_the_search_api(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state, out = os.path.join(tmp, "state"), os.path.join(tmp, "out")
+            client = self.canned()
+            client.search_counts = list(range(36))
+            self.assertEqual(collect.main(["--state", state, "--out", out, "--skip-closed"], client=client), 0)
+            months = self.load(out, "summary.json")["months"]
+            self.assertEqual((len(months), months[0]["m"], months[-1]["m"]), (12, history.month_ranges(NOW)[0]["m"], history.month_ranges(NOW)[-1]["m"]))
+            self.assertEqual((months[1]["created"], months[1]["merged"], months[1]["closed"]), (3, 4, 5))
+            self.assertEqual(len(client.searches), 36)
+            self.assertIn("is:pr is:unmerged closed:", client.searches[2])
+            self.assertNotIn("is:unmerged", client.searches[1])
+            self.assertEqual(collect._read_json(os.path.join(state, collect.STATE_MONTHS), []), months)
+
+    def test_monthly_counts_that_cannot_be_read_keep_the_last_ones(self):
+        from ..github import GitHubError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state, out = os.path.join(tmp, "state"), os.path.join(tmp, "out")
+            os.makedirs(state)
+            saved = [{"m": "2026-01", "created": 9, "merged": 8, "closed": 1}]
+            collect._write_json(os.path.join(state, collect.STATE_MONTHS), saved)
+            client = self.canned()
+            client.search_error = GitHubError("HTTP 403: secondary rate limit")
+
+            def refusing(query):
+                raise client.search_error
+
+            client.search_count = refusing
+            self.assertEqual(collect.main(["--state", state, "--out", out, "--skip-closed"], client=client), 0)
+            summary = self.load(out, "summary.json")
+            self.assertEqual(summary["months"], saved)
+            self.assertEqual(summary["notes"], [])
 
     def test_no_token_is_an_error(self):
         self.assertEqual(collect.main(["--state", "/tmp/unused-state", "--out", "/tmp/unused-out"]), 2)
