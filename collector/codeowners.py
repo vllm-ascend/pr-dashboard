@@ -2,7 +2,7 @@
 
 The parsing and matching rules are copied from the repository's merge gate
 (``.github/workflows/scripts/codeowner_gate.py`` in vllm-project/vllm-ascend,
-Apache-2.0, see ``third_party/vllm-ascend/LICENSE``): the dashboard answers
+Apache-2.0, https://github.com/vllm-project/vllm-ascend/blob/main/LICENSE): the dashboard answers
 "who should review this" exactly the way the gate does. Section names (the
 ``# name`` comment lines) are an addition used only for grouping on the
 dashboard.
