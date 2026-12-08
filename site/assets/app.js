@@ -267,7 +267,7 @@
 
   // ===== PR 队列 =====
   var PER = 50;
-  var DEFAULT_DIR = { wait: 'desc', size: 'asc', number: 'asc', pending: 'desc', rules: 'desc', resp: 'asc', reviews: 'desc', ap: 'desc', cr: 'desc', sub: 'desc', inline: 'desc', merges: 'desc' };
+  var DEFAULT_DIR = { wait: 'desc', size: 'asc', number: 'asc', pending: 'desc', rules: 'desc', trend: 'desc', resp: 'asc', reviews: 'desc', ap: 'desc', cr: 'desc', sub: 'desc', inline: 'desc', merges: 'desc' };
   function queueFilters(p) {
     return { state: p.state || '', area: p.area || '', pending: p.pending || '', assoc: p.assoc || '', label: p.label || '', age: p.age || '', q: (p.q || '').toLowerCase(), sort: p.sort || 'wait', dir: p.dir || DEFAULT_DIR[p.sort || 'wait'], page: Math.max(1, parseInt(p.page, 10) || 1) };
   }
@@ -449,7 +449,8 @@
     return '<svg viewBox="0 0 ' + W + ' ' + H + '" aria-hidden="true"><title>' + labels[labels.length - 1] + ' 之前 ' + values.length + ' ' + (w.u === 'd' ? '天' : w.u === 'w' ? '周' : '个月') + '</title><polyline points="' + pts + '" fill="none" stroke="var(--fg)" stroke-width="1.5" stroke-linejoin="round"/>' + dot + '</svg><span class="sr-only">' + unit + ' ' + Math.min.apply(null, values) + ' 到 ' + max + ' 个</span>';
   }
   function trendOf(r, w) { return w.n ? r.tr[w.u].slice(-w.n) : r.tr.m; }
-  function actVal(r, k) { return k in r.v ? (k === 'sub' ? (r.v.reviews ? r.v.sub / r.v.reviews : null) : r.v[k]) : r[k]; }
+  // The trend line sorts by the total of what it shows.
+  function actVal(r, k) { return k === 'trend' ? r.t.reduce(function (a, b) { return a + b; }, 0) : k in r.v ? (k === 'sub' ? (r.v.reviews ? r.v.sub / r.v.reviews : null) : r.v[k]) : r[k]; }
   function actHead(f) {
     return thSort('reviews', 'review', f, 'n') + thSort('ap', 'approve', f, 'n') + thSort('cr', 'request changes', f, 'n') + thSort('sub', '有效 review 占比', f, 'n') + thSort('inline', '行内评论', f, 'n');
   }
@@ -483,10 +484,10 @@
     var w = windowOf(p);
     var f = { q: (p.q || '').toLowerCase(), role: p.role || '', sort: p.sort || 'reviews', dir: p.dir || DEFAULT_DIR[p.sort || 'reviews'] };
     var rows = peopleRows().map(function (r) {
-      return { login: r.login, name: r.name, isM: r.isM, isO: r.isO, rules: r.rules, tr: r.tr, v: r.win[w.d], pending: r.pending.total, owner: r.pending.owner, recheck: r.pending.recheck, requested: r.pending.requested };
+      return { login: r.login, name: r.name, isM: r.isM, isO: r.isO, rules: r.rules, tr: r.tr, t: trendOf(r, w), v: r.win[w.d], pending: r.pending.total, owner: r.pending.owner, recheck: r.pending.recheck, requested: r.pending.requested };
     }).filter(function (r) { return (!f.q || r.login.indexOf(f.q) >= 0 || r.name.toLowerCase().indexOf(f.q) >= 0) && (!f.role || (f.role === 'm' ? r.isM : r.isO)); })
       .sort(bySort(f, function (r, k) { return k === 'pending' ? r.pending : actVal(r, k); }));
-    var head = '<thead><tr><th class="sticky-col" scope="col">账号</th>' + thSort('pending', '待处理', f, 'n') + actHead(f) + thSort('resp', '首次评审中位时长', f, 'n') + thSort('merges', 'merge', f, 'n') + thSort('rules', '规则数', f, 'n') + '<th scope="col">' + w.t + '</th></tr></thead>';
+    var head = '<thead><tr><th class="sticky-col" scope="col">账号</th>' + thSort('pending', '待处理', f, 'n') + actHead(f) + thSort('resp', '首次评审中位时长', f, 'n') + thSort('merges', 'merge', f, 'n') + thSort('rules', '规则数', f, 'n') + thSort('trend', w.t, f, 'n') + '</tr></thead>';
     var bar = '<div class="filters" data-od-id="people-filters"><div class="field"><label for="p-q">搜索</label><input id="p-q" type="search" data-f="q" placeholder="账号" value="' + esc(p.q || '') + '"></div>' +
       sel('p-role', '身份', 'role', opt('', '全部身份', f.role) + opt('m', 'maintainer', f.role) + opt('o', 'codeowner', f.role)) + windowField('p-wl', w) + '</div>';
     var html = rows.length ? '<p class="result"><span>' + rows.length + ' 人</span><span>有效 review：正文非空或含行内评论。</span></p>' +
