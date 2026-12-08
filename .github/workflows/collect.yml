@@ -9,11 +9,11 @@ name: Collect
 
 on:
   schedule:
-    # Three times an hour, a little past the hour to stay clear of the rush:
-    # GitHub delivers scheduled events late, or not at all, so more than one
-    # chance is needed for one collection an hour. The job itself keeps the
-    # cadence (see the "due" step below).
-    - cron: "13,33,53 * * * *"
+    # Three times an hour, none of them near the top of the hour, when
+    # GitHub is busiest and delivers scheduled events late or not at all.
+    # More than one chance is needed for one collection an hour; the job
+    # itself keeps the cadence (see the "due" step below).
+    - cron: "18,32,46 * * * *"
   workflow_dispatch:
     inputs:
       rebuild:
