@@ -196,6 +196,7 @@ class CannedClient(GitHubClient):
         pages: dict | None = None,
         open_pages: list[list[dict]] | None = None,
         closed_pages: list[list[dict]] | None = None,
+        issue_pages: list[list[dict]] | None = None,
         files: dict[str, tuple[str, str]] | None = None,
         mergeable: dict[int, str] | None = None,
         slow_closed_sizes: tuple[int, ...] = (),
@@ -218,6 +219,7 @@ class CannedClient(GitHubClient):
         self.pages = pages or {}
         self.open_pages = list(open_pages or [])
         self.closed_pages = list(closed_pages or [])
+        self.issue_pages = list(issue_pages or [])
         self.files = files or {}
         self.mergeable_states = mergeable or {}
         # Answers to the search API, in the order asked; 0 once used up.
@@ -251,6 +253,12 @@ class CannedClient(GitHubClient):
             page = self.open_pages.pop(0)
             more = bool(self.open_pages)
             repository["pullRequests"] = {"pageInfo": {"hasNextPage": more, "endCursor": "c" if more else None}, "nodes": page}
+        elif "fragment issueNode on Issue" in query:
+            if payload["variables"].get("first") in self.slow_closed_sizes:
+                raise TransientError("HTTP 502: Bad Gateway")
+            page = self.issue_pages.pop(0) if self.issue_pages else []
+            more = bool(self.issue_pages)
+            repository["issues"] = {"pageInfo": {"hasNextPage": more, "endCursor": "c" if more else None}, "nodes": page}
         elif "states: [MERGED, CLOSED]" in query:
             if self.closed_error is not None:
                 raise self.closed_error
@@ -287,3 +295,26 @@ class CannedClient(GitHubClient):
 def quiet(*args, **kwargs):
     """A stand-in for the logger the collector passes down."""
     return None
+
+def issue_node(number, *, state="OPEN", author="someone", kind="User", labels=(), comments=(), title="A bug", created_days_ago=10, closed_days_ago=None, association="NONE"):
+    """An issue as the issue query returns it.
+
+    ``comments`` are ``(login, association, ms_ago)`` or ``(login, association, ms_ago, kind)``.
+    """
+    nodes = [
+        {"author": {"login": who, "__typename": rest[0] if rest else "User"}, "authorAssociation": member, "createdAt": ago(when)}
+        for who, member, when, *rest in comments
+    ]
+    return {
+        "number": number,
+        "title": title,
+        "createdAt": ago(created_days_ago * DAY),
+        "updatedAt": ago(0),
+        "closedAt": ago(closed_days_ago * DAY) if closed_days_ago else None,
+        "state": state,
+        "author": {"login": author, "__typename": kind},
+        "authorAssociation": association,
+        "labels": {"nodes": [{"name": name} for name in labels]},
+        "comments": {"totalCount": len(nodes), "nodes": nodes},
+        "tail": {"nodes": nodes[-5:]},
+    }

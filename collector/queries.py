@@ -96,6 +96,13 @@ CONTEXTS_AFTER = (
 )
 
 
+# Issues updated since a moment, open and closed, with the comments that
+# tell who has answered. The first page of comments feeds the reply counts;
+# the last few say who spoke most recently.
+ISSUE_FIELDS = "number title createdAt updatedAt closedAt state author { login __typename } authorAssociation labels(first: 30) { nodes { name } }"
+COMMENT_FIELDS = "author { login __typename } authorAssociation createdAt"
+ISSUE_FRAGMENT = f"fragment issueNode on Issue {{ {ISSUE_FIELDS} comments(first: 20) {{ totalCount nodes {{ {COMMENT_FIELDS} }} }} tail: comments(last: 5) {{ nodes {{ {COMMENT_FIELDS} }} }} }}"
+
 def document(*parts: str) -> str:
     """Join query fragments and check that every brace is closed where it opens."""
     text = "\n".join(part.strip("\n") for part in parts)
@@ -142,3 +149,19 @@ CLOSED_PAGE = document(CLOSED_PAGE)
 REVIEWS_BEFORE = document(REVIEWS_BEFORE)
 FILES_AFTER = document(FILES_AFTER)
 CONTEXTS_AFTER = document(CONTEXTS_AFTER)
+ISSUES_PAGE = document(
+    """
+query($owner: String!, $repo: String!, $since: DateTime!, $after: String, $first: Int!) {
+  rateLimit { limit cost remaining resetAt }
+  repository(owner: $owner, name: $repo) {
+    issues(first: $first, after: $after, states: [OPEN, CLOSED], filterBy: {since: $since}, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes { ...issueNode }
+    }
+  }
+}
+""",
+    ISSUE_FRAGMENT,
+)
+
+

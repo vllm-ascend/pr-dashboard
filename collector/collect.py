@@ -28,7 +28,7 @@ from collections import Counter
 if __package__ in (None, ""):  # python3 collector/collect.py
     raise SystemExit("Run it as a module from the repository root: python3 -m collector.collect --help")
 
-from . import codeowners, fetch, history, model, roster, stats
+from . import codeowners, fetch, history, issues, model, roster, stats
 from .github import BudgetExhausted, GitHubClient, GitHubError
 
 DEFAULT_OWNER = "vllm-project"
@@ -42,10 +42,12 @@ STATE_FETCHED = "fetched.json"
 STATE_SYNC = "sync.json"
 STATE_ROSTERS = "rosters.json"
 STATE_MONTHS = "months.json"
+STATE_ISSUES = "issues.json"
 # What a state written before the per-PR files is made of.
 LEGACY_FILES = ("light.jsonl", "detail.jsonl", "closed.jsonl")
 OUT_SUMMARY = "summary.json"
 OUT_PRS = "prs.json"
+OUT_ISSUES = "issues.json"
 # How often the workflow runs; shown on the page next to the generation time.
 CADENCE_HOURS = 1
 # An open PR outside the counted set only feeds the review history, so it is
@@ -278,8 +280,13 @@ def build(
     names: dict[str, str],
     counts: dict,
     months: list[dict],
+    issue: dict | None = None,
 ) -> tuple[list[dict], dict]:
-    """The PR list and the summary the dashboard reads."""
+    """The PR list and the summary the dashboard reads.
+
+    ``issue`` is what :func:`read_issues` found, or nothing when the issues
+    could not be read and none were saved before.
+    """
     cutoff_ms = cutoff_ms_of(now)
     prs = [model.analyse(record, rules, now) for record in counted_records(light, detail, cutoff_ms)]
     prs.sort(key=lambda pr: (pr["createdAt"], pr["n"]))
@@ -311,8 +318,12 @@ def build(
                 "pending": pending.get(row["login"], stats.zero_pending()),
             }
         )
+    replies = (issue or {}).get("replies", {})
+    no_replies = {str(days): 0 for days in stats.WINDOWS}
+    for row in owner_rows:
+        row["iw"] = replies.get(row["login"], no_replies)
     maintainer_rows = [
-        dict(row, name=names.get(row["login"], row["login"]))
+        dict(row, name=names.get(row["login"], row["login"]), iw=replies.get(row["login"], no_replies))
         for row in stats.maintainer_rows(maintainers, activity, set(owner_counts), pending)
     ]
 
@@ -336,8 +347,45 @@ def build(
         "labels": [name for name, _ in labels.most_common(LABEL_CHOICES)],
         "sources": {"codeowners": counts["codeowners_sha"], "committers": counts["committers_sha"]},
         "people": {"owners": owner_rows, "maintainers": maintainer_rows, "pending": pending, "trend": trend},
+        "issues": {
+            "resp": (issue or {}).get("resp"),
+            "flow": (issue or {}).get("flow"),
+            "complete": bool(issue and issue.get("complete")),
+        },
     }
     return prs, summary
+
+
+def read_issues(client, args, state_dir: str, now: int, people: list[str], notes: list[str]) -> dict:
+    """The open issues, their flow and the reply counts, or the ones saved by an earlier run.
+
+    Nothing is kept between two successful runs: the scan is repeated whole.
+    Only when it fails do the last results serve again.
+    """
+    saved = _read_json(os.path.join(state_dir, STATE_ISSUES), {})
+    if args.offline:
+        return dict(saved, complete=False)
+    try:
+        nodes = issues.scan(client, now, log.info)
+    except GitHubError as err:
+        log.warning("the issues could not be read: %s", str(err)[:160])
+        notes.append("Issue 未读取，沿用上一轮数据" if saved else "Issue 数据暂缺")
+        return dict(saved, complete=False)
+    open_nodes = [node for node in nodes if node["state"] == "OPEN"]
+    found = {
+        "records": [issues.classify(node) for node in open_nodes],
+        "replies": issues.reply_counts(nodes, people, now),
+        "flow": issues.flow(nodes, now, model.week_starts(now, issues.WEEKS)),
+        "resp": stats.median([hours for hours in (issues.first_answer_hours(node) for node in open_nodes) if hours is not None]),
+        "complete": True,
+    }
+    # An empty answer is not a repository without issues.
+    if not nodes:
+        log.warning("the issue scan returned nothing")
+        return dict(saved, complete=False)
+    _write_json(os.path.join(state_dir, STATE_ISSUES), found)
+    log.info("issues: %d open of %d read, first answer after %s hours", len(found["records"]), len(nodes), found["resp"])
+    return found
 
 
 # -- the run ----------------------------------------------------------------
@@ -558,8 +606,11 @@ def main(argv: list[str] | None = None, client: GitHubClient | None = None) -> i
             if not months:
                 notes.append("月度数据暂缺")
 
-    prs, summary = build(now, light, detail, closed, rules, maintainers, names, counts, months)
+    issue = read_issues(client, args, args.state, now, sorted(set(maintainers) | set(codeowners.rule_counts(rules))), notes)
+    prs, summary = build(now, light, detail, closed, rules, maintainers, names, counts, months, issue)
     _write_json(os.path.join(args.out, OUT_PRS), prs)
+    if issue.get("records"):
+        _write_json(os.path.join(args.out, OUT_ISSUES), issue["records"])
     _write_json(os.path.join(args.out, OUT_SUMMARY), summary)
     log.info("states: %s", ", ".join(f"{model.STATES[state]} {n}" for state, n in sorted(Counter(pr["state"] for pr in prs).items(), key=lambda item: model.STATE_ORDER.index(item[0]))))
 

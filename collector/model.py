@@ -488,6 +488,13 @@ def month_key(t: int, tz_hours: int = 8) -> str:
     return f"{local.year:04d}-{local.month:02d}"
 
 
+def months_back(now: int, count: int, tz_hours: int = 8) -> str:
+    """The month ``count - 1`` months before the one ``now`` is in, as ``YYYY-MM``."""
+    local = datetime.fromtimestamp(now / MS_PER_SECOND, tz=timezone(timedelta(hours=tz_hours)))
+    index = local.year * 12 + local.month - 1 - (count - 1)
+    return f"{index // 12:04d}-{index % 12 + 1:02d}"
+
+
 def month_keys(first: str, now: int) -> list[str]:
     """Every month from ``first`` up to the one ``now`` is in, oldest first."""
     year, month = (int(part) for part in first.split("-"))
