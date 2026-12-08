@@ -1,4 +1,4 @@
-# vllm-ascend PR 评审看板
+# vLLM Ascend PR看板
 
 公开的 GitHub Pages 看板：<https://wangxiyuan.github.io/vllm-ascend-pr-dashboard/>
 

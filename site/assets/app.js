@@ -119,7 +119,7 @@
   }
   function metaText() {
     if (MODE !== 'ready') return '加载数据中…';
-    return '数据生成于 ' + stamp(NOW) + '（UTC+8），每 ' + SUM.cadenceHours + ' 小时更新' + (SUM.complete ? '' : '，本轮采集不完整');
+    return '数据生成于 ' + stamp(NOW) + '（UTC+8，' + agoText(Date.now() - NOW) + '），每 ' + SUM.cadenceHours + ' 小时更新' + (SUM.complete ? '' : '，本轮采集不完整');
   }
   function banner() {
     var out = '', age = Date.now() - NOW, limit = STALE_AFTER_CYCLES * SUM.cadenceHours * HOUR;
@@ -134,7 +134,7 @@
       viewEls[t].hidden = t !== r.tab;
       document.querySelector('[data-tab="' + t + '"]').setAttribute('aria-current', t === r.tab ? 'page' : 'false');
     });
-    document.title = (TAB_TITLES[r.tab] ? TAB_TITLES[r.tab] + ' · ' : '') + 'vllm-ascend PR 评审看板';
+    document.title = (TAB_TITLES[r.tab] ? TAB_TITLES[r.tab] + ' · ' : '') + 'vLLM Ascend PR看板';
     document.getElementById('meta').textContent = metaText();
     document.getElementById('banner').innerHTML = MODE === 'ready' ? banner() : '';
     var el = viewEls[r.tab].querySelector('.content');
@@ -168,14 +168,11 @@
     }).join('') + '</ul>';
   }
   function scopeHtml() {
-    var s = SUM.scope, total = s.open, segs = [['draft', 'draft', 'ex-draft'], ['old', '创建超过 ' + SUM.windowDays + ' 天', 'ex-old'], ['conflict', '有合并冲突', 'ex-conflict']];
-    return '<div class="scope"><div class="scope-hero"><span class="v num">' + fmt(s.counted) + '</span><span class="k">个 PR 纳入统计</span></div><div>' +
+    var s = SUM.scope, total = s.open;
+    var segs = [['draft', 'draft', 'ex-draft'], ['old', '超过 ' + SUM.windowDays + ' 天', 'ex-old'], ['conflict', '合并冲突', 'ex-conflict'], ['counted', '纳入统计', 'in']];
+    return '<div class="scope"><div class="scope-hero"><span class="v num">' + fmt(s.counted) + '</span><span class="k">个 PR 纳入统计，open 共 ' + fmt(total) + ' 个</span></div><div>' +
       '<div class="scope-bar" role="img" aria-label="' + fmt(total) + ' 个 open PR 中，draft ' + fmt(s.draft) + ' 个、创建超过 ' + SUM.windowDays + ' 天 ' + fmt(s.old) + ' 个、有合并冲突 ' + fmt(s.conflict) + ' 个被排除，其余 ' + fmt(s.counted) + ' 个纳入统计">' +
-      segs.map(function (x) { return '<span class="' + x[2] + '" style="width:' + (s[x[0]] / total * 100).toFixed(2) + '%"></span>'; }).join('') +
-      '<span class="in" style="width:' + (s.counted / total * 100).toFixed(2) + '%"></span></div>' +
-      '<ul class="scope-legend"><li><i class="sw total"></i>open 共 <b class="num">' + fmt(total) + '</b></li>' +
-      segs.map(function (x) { return '<li><i class="sw ' + x[2] + '"></i>' + x[1] + ' <b class="num">' + fmt(s[x[0]]) + '</b></li>'; }).join('') +
-      '<li><i class="sw in"></i>纳入统计 <b class="num">' + fmt(s.counted) + '</b></li></ul>' +
+      segs.map(function (x) { return '<span class="' + x[2] + '" style="flex:' + s[x[0]] + ' 1 0"><span>' + x[1] + ' <b class="num">' + fmt(s[x[0]]) + '</b></span></span>'; }).join('') + '</div>' +
       (s.unknown ? '<p class="note">另有 ' + fmt(s.unknown) + ' 个 PR 的合并状态尚未确定，下次更新时归类。</p>' : '') + '</div></div>';
   }
   function ageHtml() {
@@ -320,20 +317,18 @@
     return '<td' + (tip ? ' title="' + esc(tip) + '"' : '') + '><div class="ci"><span class="st">' + dot(t[0]) + t[1] + '</span>' + (pr.ciLabel ? '<span class="mono">' + esc(pr.ciLabel) + '</span>' : '') + '</div></td>';
   }
   function ownerChips(pr, limit) {
-    var rank = { none: 0, seen: 1, ok: 2 };
+    var rank = { cr: 0, none: 1, seen: 1, ok: 2 };
+    var cr = pr.reviews.filter(function (r) { return pr.owners.indexOf(r.who) >= 0; }).reduce(function (m, r) { m[r.who] = r.state; return m; }, {});
     var os = pr.owners.slice().sort(function (a, b) { return rank[pr.ost[a].st] - rank[pr.ost[b].st] || pr.ost[b].waiting - pr.ost[a].waiting; });
     var shown = os.slice(0, limit), rest = os.length - shown.length;
     return '<div class="owners">' + shown.map(function (o) {
-      var s = pr.ost[o], tip = s.st === 'ok' ? '已批准' : s.st === 'seen' ? '已评审，名下文件未批准' : '没有响应';
+      var s = pr.ost[o], kind = s.st === 'ok' ? 'ok' : cr[o] === 'CHANGES_REQUESTED' ? 'cr' : s.st, tip = kind === 'ok' ? '已批准' : kind === 'cr' ? '要求修改' : kind === 'seen' ? '已评审，名下文件未批准' : '未响应';
       var sole = s.st !== 'ok' && pr.groups.some(function (g) { return g.st !== 'ok' && g.owners.length === 1 && g.owners[0] === o; });
-      return '<a class="chip ' + s.st + (sole ? ' sole' : '') + '" href="' + q('queue', { pending: nameOf(o) }) + '" title="' + tip + '。查看该 owner 的待处理 PR">@<span>' + esc(nameOf(o)) + '</span><i class="g"></i></a>';
+      return '<a class="chip ' + kind + (sole ? ' sole' : '') + '" href="' + q('queue', { pending: nameOf(o) }) + '" title="' + tip + '。查看该 owner 的待处理 PR">@<span>' + esc(nameOf(o)) + '</span><i class="g"></i></a>';
     }).join('') + (rest > 0 ? '<button type="button" class="chip expand" data-act="more" aria-label="显示其余 ' + rest + ' 个 owner">+' + rest + '</button>' : '') + '</div>';
   }
   function prCell(pr) {
     return '<td class="sticky-col"><div class="pr"><span class="no">#' + pr.n + '</span><span class="t"><a href="' + prUrl(pr) + '" target="_blank" rel="noopener">' + esc(pr.title) + '</a></span><a class="fl" href="' + prUrl(pr, '/files') + '" target="_blank" rel="noopener">Files</a></div></td>';
-  }
-  function ownerKey() {
-    return '<ul class="key owner-key" data-od-id="owner-key"><li><i class="od ok"></i>已批准</li><li><i class="od seen"></i>已评审，名下文件未批准</li><li><i class="od none"></i>未响应</li><li><span class="chip sole">示例</span>唯一 owner</li></ul>';
   }
   function normalHead(f) {
     return '<thead><tr><th class="sticky-col" scope="col">PR</th><th scope="col">作者</th>' + thSort('wait', '已存在', f, 'n') + '<th scope="col">状态</th><th scope="col">owner</th><th scope="col">ci-gate</th>' + thSort('size', '改动规模', f, 'n') + '</tr></thead>';
@@ -393,7 +388,6 @@
     if (!total) {
       html += emptyBox('无符合条件的 PR', '筛选条件：' + (describeFilters(f).join('，') || '无') + '。', '<button type="button" class="btn dark" data-act="clear">清除筛选</button><a class="btn" href="#/overview">返回概览</a>');
     } else {
-      if (!pend) html += ownerKey();
       html += '<div class="tbl-wrap" data-od-id="queue-table"><table>' + (pend ? '<thead><tr>' + thSort('number', 'PR', f, 'sticky-col') + '<th scope="col">待处理原因</th>' + thSort('wait', '已等待', f, 'n') + '<th scope="col">状态</th><th scope="col">相关文件</th><th scope="col">作者</th><th scope="col">ci-gate</th>' + thSort('size', '改动规模', f, 'n') + '</tr></thead>' : normalHead(f)) +
         '<tbody>' + rows.map(function (pr) { return pend ? pendRow(pr, f.pending) : normalRow(pr); }).join('') + '</tbody></table></div>' + pager(f, total, pages);
     }
@@ -439,10 +433,8 @@
       return { login: o.login, name: o.name, rules: o.rules, isM: o.isM, pending: o.pending.total, owner: o.pending.owner, recheck: o.pending.recheck, requested: o.pending.requested, oldest: o.pending.oldest, touched: o.touched, responded: o.responded, resp: o.resp };
     }).filter(function (r) { return (!f.q || r.login.indexOf(f.q) >= 0 || r.name.toLowerCase().indexOf(f.q) >= 0) && (!f.role || (f.role === 'm') === r.isM); })
       .sort(bySort(f, function (r, k) { return k === 'ratio' ? (r.touched ? r.responded / r.touched : null) : r[k]; }));
-    var total = SUM.people.owners.length, nM = SUM.people.owners.filter(function (o) { return o.isM; }).length;
     var head = '<thead><tr><th class="sticky-col" scope="col">账号</th>' + thSort('pending', '待处理', f, 'n') + thSort('oldest', '最长等待', f, 'n') + thSort('rules', '规则数', f, 'n') + thSort('ratio', '介入比例', f, 'n') + thSort('resp', '首次评审中位时长', f, 'n') + thSort('requested', '待响应请求', f, 'n') + '</tr></thead>';
-    var bar = '<p class="lede">CODEOWNERS 中的 ' + total + ' 个 owner，其中 ' + nM + ' 个同时是 maintainer。</p>' +
-      '<div class="filters" data-od-id="codeowners-filters"><div class="field"><label for="c-q">搜索</label><input id="c-q" type="search" data-f="q" placeholder="账号" value="' + esc(p.q || '') + '"></div>' +
+    var bar = '<div class="filters" data-od-id="codeowners-filters"><div class="field"><label for="c-q">搜索</label><input id="c-q" type="search" data-f="q" placeholder="账号" value="' + esc(p.q || '') + '"></div>' +
       sel('c-role', '身份', 'role', opt('', '全部身份', f.role) + opt('m', 'maintainer', f.role) + opt('o', '非 maintainer', f.role)) + '</div>';
     var html = rows.length ? '<p class="result"><span>' + rows.length + ' 个 owner' + (f.role || f.q ? '（符合筛选条件）' : '') + '，其中 ' + rows.filter(function (r) { return r.pending > 0; }).length + ' 个有待处理 PR。</span></p>' +
       '<div class="tbl-wrap" data-od-id="codeowners-table"><table>' + head + '<tbody>' + rows.map(function (r) {
@@ -462,8 +454,7 @@
       .filter(function (r) { return !f.q || r.login.indexOf(f.q) >= 0 || r.name.toLowerCase().indexOf(f.q) >= 0; })
       .sort(bySort(f, function (r, k) { return k === 'pending' ? r.pending : k === 'sub' ? (r.v.reviews ? r.v.sub / r.v.reviews : null) : r.v[k]; }));
     var head = '<thead><tr><th class="sticky-col" scope="col">账号</th>' + thSort('pending', '待处理', f, 'n') + thSort('reviews', 'review', f, 'n') + thSort('ap', 'approve', f, 'n') + thSort('cr', 'request changes', f, 'n') + thSort('sub', '有效 review 占比', f, 'n') + thSort('inline', '行内评论', f, 'n') + thSort('resp', '首次评审中位时长', f, 'n') + thSort('merges', 'merge', f, 'n') + '<th scope="col">近 13 周 review</th></tr></thead>';
-    var bar = '<p class="lede">contributors.md 中的 ' + SUM.people.maintainers.length + ' 个 committer。统计窗口作用于 review、merge 和首次评审时长列；待处理数基于当前 open PR。</p>' +
-      '<div class="filters" data-od-id="maintainers-filters"><div class="field"><label for="m-q">搜索</label><input id="m-q" type="search" data-f="q" placeholder="账号" value="' + esc(p.q || '') + '"></div>' +
+    var bar = '<div class="filters" data-od-id="maintainers-filters"><div class="field"><label for="m-q">搜索</label><input id="m-q" type="search" data-f="q" placeholder="账号" value="' + esc(p.q || '') + '"></div>' +
       '<div class="field"><span class="sr-only" id="m-wl">统计窗口</span><div class="seg" role="group" aria-labelledby="m-wl">' + WINDOWS.map(function (d) { return '<button type="button" data-act="window" data-w="' + d + '" aria-pressed="' + (w === d ? 'true' : 'false') + '">近 ' + d + ' 天</button>'; }).join('') + '</div></div></div>';
     var html = '<p class="result"><span>' + rows.length + ' 个 committer</span><span>有效 review：正文非空或含行内评论。</span></p>' +
       (rows.length ? '<div class="tbl-wrap" data-od-id="maintainers-table"><table>' + head + '<tbody>' + rows.map(function (r) {
