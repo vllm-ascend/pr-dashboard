@@ -1,0 +1,57 @@
+# Publishes the dashboard to GitHub Pages from the page in this repository and
+# the latest collected data on the `data` branch. It runs when the page
+# changes and when a collection has finished; it never collects anything.
+name: Publish
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - ".github/workflows/deploy.yml"
+  workflow_run:
+    workflows: ["Collect"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # A collection that failed has no new data to publish.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch the latest collected data
+        run: |
+          set -euo pipefail
+          if ! git fetch origin data --depth=1 2>/dev/null || ! git ls-tree --name-only FETCH_HEAD data | grep -q .; then
+            echo "The data branch holds no collected data yet: run the Collect workflow first." >&2
+            exit 1
+          fi
+          mkdir -p site/data
+          git archive FETCH_HEAD data | tar -x -C site
+
+      - name: Pack the site
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
+
+environment:
+  name: github-pages
+  url: ${{ steps.deployment.outputs.page_url }}
