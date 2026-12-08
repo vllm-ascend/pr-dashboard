@@ -244,7 +244,7 @@ class StateTest(unittest.TestCase):
     def test_ready_prs_say_what_still_blocks_the_merge(self):
         ready = self.analyse(reviews=[review("alice", "APPROVED", DAY)], gate=PASSED, unresolved=3, decision="CHANGES_REQUESTED")
         self.assertEqual(ready["state"], "ready")
-        self.assertEqual(ready["hints"], ["3 个评论线程未解决", "仍有评审人要求修改"])
+        self.assertEqual(ready["hints"], ["3 条评论未解决", "仍有评审人要求修改"])
 
     def test_a_request_for_a_waived_path_is_not_a_wait(self):
         # dave owns the tests tree, but tests/ut is waived: GitHub still asks

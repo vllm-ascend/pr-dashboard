@@ -541,13 +541,13 @@ def main(argv: list[str] | None = None, client: GitHubClient | None = None) -> i
         {"lastRun": model.ms_iso(now), "runs": previous_runs + 1, "complete": complete},
     )
     log.info(
-        "done in %ds: %d GraphQL points, %d requests, %s left; %d PRs published",
+        "done in %ds: %d GraphQL points, %d requests, %s; %d PRs published",
         time.time() - started,
         client.points_spent,
         client.request_count,
         f"{client.points_remaining} of {client.points_limit} GraphQL points left"
         if client.points_remaining is not None
-        else "an unknown number of",
+        else "GraphQL points left: unknown",
         len(prs),
     )
     return 0

@@ -12,17 +12,17 @@
   var SLOW_AFTER_MS = 15000;
 
   var STATES = {
-    first_review: { label: '待首审', g: 'owner', who: '改动文件的 owner' },
-    reviewed: { label: '已审未批', g: 'owner', who: '改动文件的 owner' },
+    first_review: { label: '待首审', g: 'first_review', who: '改动文件的 owner' },
+    reviewed: { label: '已审未批', g: 'reviewed', who: '改动文件的 owner' },
     author: { label: '待作者修改', g: 'author', who: '作者' },
-    ci_trigger: { label: '待触发 CI', g: 'ci', who: 'maintainer' },
-    ci_running: { label: 'CI 进行中', g: 'ci', who: '无' },
-    ci_failed: { label: 'CI 未过', g: 'fail', who: '作者或 maintainer' },
-    ready: { label: '待合并', g: 'ok', who: 'maintainer' }
+    ci_trigger: { label: '待触发 CI', g: 'ci_trigger', who: 'maintainer' },
+    ci_running: { label: 'CI 进行中', g: 'ci_running', who: '无' },
+    ci_failed: { label: 'CI 未过', g: 'ci_failed', who: '作者或 maintainer' },
+    ready: { label: '待合并', g: 'ready', who: 'maintainer' }
   };
   var ORDER = ['first_review', 'reviewed', 'author', 'ci_trigger', 'ci_running', 'ci_failed', 'ready'];
   var REVIEW_SIDE = { first_review: 1, reviewed: 1, author: 1 };
-  var TOK = { owner: 'warn', author: 'fg-disabled', ci: 'info', fail: 'danger', ok: 'success' };
+  var TOK = { owner: 'warn', ci: 'info', fail: 'danger', ok: 'success', first_review: 'c-first-review', reviewed: 'c-reviewed', author: 'c-author', ci_trigger: 'c-trigger', ci_running: 'c-running', ci_failed: 'danger', ready: 'success' };
   var REASON = { owner: '待 owner 批准', owner_sole: '待 owner 批准（唯一 owner）', recheck: '待复审', requested: '待响应评审请求' };
   var AGE_BUCKETS = ['0–3 天', '3–7 天', '7–14 天', '14–30 天', '30–60 天', '60–90 天'];
   var SIZE_BUCKETS = ['<100 行', '100–500 行', '500–2000 行', '>2000 行'];
@@ -168,13 +168,13 @@
     }).join('') + '</ul>';
   }
   function scopeHtml() {
-    var s = SUM.scope, total = s.open, segs = [['draft', 'draft'], ['old', '创建超过 ' + SUM.windowDays + ' 天'], ['conflict', '有合并冲突']];
+    var s = SUM.scope, total = s.open, segs = [['draft', 'draft', 'ex-draft'], ['old', '创建超过 ' + SUM.windowDays + ' 天', 'ex-old'], ['conflict', '有合并冲突', 'ex-conflict']];
     return '<div class="scope"><div class="scope-hero"><span class="v num">' + fmt(s.counted) + '</span><span class="k">个 PR 纳入统计</span></div><div>' +
       '<div class="scope-bar" role="img" aria-label="' + fmt(total) + ' 个 open PR 中，draft ' + fmt(s.draft) + ' 个、创建超过 ' + SUM.windowDays + ' 天 ' + fmt(s.old) + ' 个、有合并冲突 ' + fmt(s.conflict) + ' 个被排除，其余 ' + fmt(s.counted) + ' 个纳入统计">' +
-      segs.map(function (x) { return '<span class="ex" style="width:' + (s[x[0]] / total * 100).toFixed(2) + '%"></span>'; }).join('') +
+      segs.map(function (x) { return '<span class="' + x[2] + '" style="width:' + (s[x[0]] / total * 100).toFixed(2) + '%"></span>'; }).join('') +
       '<span class="in" style="width:' + (s.counted / total * 100).toFixed(2) + '%"></span></div>' +
       '<ul class="scope-legend"><li><i class="sw total"></i>open 共 <b class="num">' + fmt(total) + '</b></li>' +
-      segs.map(function (x) { return '<li><i class="sw ex"></i>' + x[1] + ' <b class="num">' + fmt(s[x[0]]) + '</b></li>'; }).join('') +
+      segs.map(function (x) { return '<li><i class="sw ' + x[2] + '"></i>' + x[1] + ' <b class="num">' + fmt(s[x[0]]) + '</b></li>'; }).join('') +
       '<li><i class="sw in"></i>纳入统计 <b class="num">' + fmt(s.counted) + '</b></li></ul>' +
       (s.unknown ? '<p class="note">另有 ' + fmt(s.unknown) + ' 个 PR 的合并状态尚未确定，下次更新时归类。</p>' : '') + '</div></div>';
   }
@@ -286,7 +286,7 @@
       '<div class="field"><label for="f-pending">处理人</label><input id="f-pending" list="people" data-f="pending" autocomplete="off" spellcheck="false" placeholder="GitHub 账号" value="' + esc(f.pending) + '"><datalist id="people">' + people.map(function (l) { return '<option value="' + esc(NAME[l]) + '"></option>'; }).join('') + '</datalist></div>' +
       sel('f-assoc', '作者类型', 'assoc', as) + sel('f-label', '标签', 'label', lb) + sel('f-age', '存在时长', 'age', ag) +
       '<div class="field"><label for="f-q">搜索</label><input id="f-q" type="search" data-f="q" placeholder="PR 号、标题、作者" value="' + esc(f.q) + '"></div>' +
-      '<button type="button" class="btn" data-act="copy">复制筛选链接</button><button type="button" class="btn" data-act="clear">清除筛选</button></div>';
+      '<button type="button" class="btn" data-act="clear">清除筛选</button></div>';
   }
   function describeFilters(f) {
     var parts = [];
@@ -331,6 +331,9 @@
   }
   function prCell(pr) {
     return '<td class="sticky-col"><div class="pr"><span class="no">#' + pr.n + '</span><span class="t"><a href="' + prUrl(pr) + '" target="_blank" rel="noopener">' + esc(pr.title) + '</a></span><a class="fl" href="' + prUrl(pr, '/files') + '" target="_blank" rel="noopener">Files</a></div></td>';
+  }
+  function ownerKey() {
+    return '<ul class="key owner-key" data-od-id="owner-key"><li><i class="od ok"></i>已批准</li><li><i class="od seen"></i>已评审，名下文件未批准</li><li><i class="od none"></i>未响应</li><li><span class="chip sole">示例</span>唯一 owner</li></ul>';
   }
   function normalHead(f) {
     return '<thead><tr><th class="sticky-col" scope="col">PR</th><th scope="col">作者</th>' + thSort('wait', '已存在', f, 'n') + '<th scope="col">状态</th><th scope="col">owner</th><th scope="col">ci-gate</th>' + thSort('size', '改动规模', f, 'n') + '</tr></thead>';
@@ -386,10 +389,11 @@
     if (f.page > pages) f.page = pages;
     var rows = list.slice((f.page - 1) * PER, f.page * PER), pend = f.pending ? pendingOf(f.pending) : null;
     var html = (f.pending ? pendingSummary(f.pending, pend) : '') +
-      '<p class="result"><span>' + (total ? '共 ' + fmt(total) + ' 个 PR' + (total > PER ? '，第 ' + fmt((f.page - 1) * PER + 1) + ' 到 ' + fmt(Math.min(f.page * PER, total)) + ' 个' : '') : '共 0 个 PR') + '</span><span class="status" role="status" id="copy-status"></span></p>';
+      '<p class="result"><span>' + (total ? '共 ' + fmt(total) + ' 个 PR' + (total > PER ? '，第 ' + fmt((f.page - 1) * PER + 1) + ' 到 ' + fmt(Math.min(f.page * PER, total)) + ' 个' : '') : '共 0 个 PR') + '</span></p>';
     if (!total) {
       html += emptyBox('无符合条件的 PR', '筛选条件：' + (describeFilters(f).join('，') || '无') + '。', '<button type="button" class="btn dark" data-act="clear">清除筛选</button><a class="btn" href="#/overview">返回概览</a>');
     } else {
+      if (!pend) html += ownerKey();
       html += '<div class="tbl-wrap" data-od-id="queue-table"><table>' + (pend ? '<thead><tr>' + thSort('number', 'PR', f, 'sticky-col') + '<th scope="col">待处理原因</th>' + thSort('wait', '已等待', f, 'n') + '<th scope="col">状态</th><th scope="col">相关文件</th><th scope="col">作者</th><th scope="col">ci-gate</th>' + thSort('size', '改动规模', f, 'n') + '</tr></thead>' : normalHead(f)) +
         '<tbody>' + rows.map(function (pr) { return pend ? pendRow(pr, f.pending) : normalRow(pr); }).join('') + '</tbody></table></div>' + pager(f, total, pages);
     }
@@ -493,17 +497,6 @@
   }
 
   // ===== 事件 =====
-  function copyLink() {
-    var url = location.href, out = document.getElementById('copy-status');
-    if (!out) return;
-    function fail() {
-      out.innerHTML = '浏览器未允许自动复制，请手动复制：<input readonly aria-label="当前链接" value="' + esc(url) + '">';
-      var i = out.querySelector('input');
-      if (i) { i.focus(); i.select(); }
-    }
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(function () { out.textContent = '链接已复制。'; }, fail);
-    else fail();
-  }
   var typed = {};
   function onField(e) {
     var c = e.target.closest ? e.target.closest('[data-f]') : null;
@@ -524,7 +517,6 @@
     var b = e.target.closest ? e.target.closest('[data-act]') : null;
     if (!b) return;
     var act = b.getAttribute('data-act'), route = parseHash(), p = route.params, key, cur, n;
-    if (act === 'copy') { copyLink(); return; }
     if (act === 'retry') { load(); return; }
     if (act === 'clear') { var keep = {}; if (route.tab === 'queue' && p.sort) { keep.sort = p.sort; keep.dir = p.dir; } go(route.tab, keep, false); return; }
     if (act === 'page') { p.page = b.getAttribute('data-page'); pendingFocus = '.pager [aria-current="page"]'; go(route.tab, p, false); window.scrollTo(0, 0); return; }

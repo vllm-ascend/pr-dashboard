@@ -318,7 +318,7 @@ def merge_hints(state: str, *, dco: str | None, merge_state: str | None, unresol
         hints.append("owner 已批准；GitHub 另需具备写权限账号的批准" if has_owners else "无需 owner 批准；需具备写权限账号的批准")
     if state == "ready":
         if unresolved:
-            hints.append(f"{unresolved} 个评论线程未解决")
+            hints.append(f"{unresolved} 条评论未解决")
         if decision == "CHANGES_REQUESTED":
             hints.append("仍有评审人要求修改")
         if dco and dco != "SUCCESS":
