@@ -545,7 +545,9 @@ def main(argv: list[str] | None = None, client: GitHubClient | None = None) -> i
         time.time() - started,
         client.points_spent,
         client.request_count,
-        client.points_remaining if client.points_remaining is not None else "an unknown number",
+        f"{client.points_remaining} of {client.points_limit} GraphQL points left"
+        if client.points_remaining is not None
+        else "an unknown number of GraphQL points left",
         len(prs),
     )
     return 0

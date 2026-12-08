@@ -67,6 +67,7 @@ class GitHubClient:
         self.reserve_points = reserve_points
         self.pause_seconds = pause_seconds
         self.points_spent = 0
+        self.points_limit: int | None = None
         self.points_remaining: int | None = None
         self.points_reset_at: str | None = None
         self.request_count = 0
@@ -130,6 +131,7 @@ class GitHubClient:
         rate = data.get("rateLimit")
         if not rate:
             return
+        self.points_limit = rate.get("limit")
         self.points_spent += rate.get("cost", 0)
         self.points_remaining = rate.get("remaining")
         self.points_reset_at = rate.get("resetAt")

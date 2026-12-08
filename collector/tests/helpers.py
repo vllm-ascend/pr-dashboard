@@ -221,7 +221,7 @@ class CannedClient(GitHubClient):
         self.files = files or {}
         self.mergeable_states = mergeable or {}
         self.queries: list[str] = []
-        self.rate = {"cost": 1, "remaining": 5000, "resetAt": "x"}
+        self.rate = {"limit": 5000, "cost": 1, "remaining": 5000, "resetAt": "x"}
 
     def file(self, path, ref):
         return self.files[path]

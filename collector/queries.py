@@ -6,7 +6,7 @@ only against the live API.
 """
 from __future__ import annotations
 
-RATE_LIMIT = "rateLimit { cost remaining resetAt }"
+RATE_LIMIT = "rateLimit { limit cost remaining resetAt }"
 
 # Field sets shared by the first page and the follow-up pages of a connection,
 # so a later page cannot silently return less than the first one.
@@ -39,7 +39,7 @@ fragment pr on PullRequest {{
 
 OPEN_PAGE = """
 query($owner: String!, $repo: String!, $after: String) {
-  rateLimit { cost remaining resetAt }
+  rateLimit { limit cost remaining resetAt }
   repository(owner: $owner, name: $repo) {
     pullRequests(states: [OPEN], first: 100, after: $after, orderBy: {field: CREATED_AT, direction: DESC}) {
       totalCount
@@ -56,7 +56,7 @@ query($owner: String!, $repo: String!, $after: String) {
 CLOSED_PAGE = (
     """
 query($owner: String!, $repo: String!, $after: String, $first: Int!) {
-  rateLimit { cost remaining resetAt }
+  rateLimit { limit cost remaining resetAt }
   repository(owner: $owner, name: $repo) {
     pullRequests(states: [MERGED, CLOSED], first: $first, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }

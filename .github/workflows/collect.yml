@@ -66,8 +66,6 @@ jobs:
       # so the push carries only the files that changed since.
       - name: Keep the state for the next run
         if: ${{ !cancelled() }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           if [ -z "$(ls -A state 2>/dev/null)" ]; then
@@ -80,8 +78,10 @@ jobs:
           git add -A -f -- state ':!:*.tmp'
           tree=$(git write-tree)
           commit=$(git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit-tree "$tree" -m "State after run ${GITHUB_RUN_ID}")
-          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 --wrap=0)
-          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic ${auth}" push --force origin "$commit:refs/heads/data"
+          # The checkout left the token's credentials in this repository's git
+          # config. Adding an Authorization header of our own on top of them
+          # makes GitHub reject the push with "Duplicate header".
+          git push --force origin "$commit:refs/heads/data"
 
       # The deploy job runs on another runner: the site travels there as this
       # artifact, which the deployment finds by its name in this run.

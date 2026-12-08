@@ -24,7 +24,7 @@ def answering(*bodies: dict) -> GitHubClient:
 
 
 def budget(remaining: int) -> dict:
-    return {"rateLimit": {"cost": 2, "remaining": remaining, "resetAt": "x"}}
+    return {"rateLimit": {"limit": 5000, "cost": 2, "remaining": remaining, "resetAt": "x"}}
 
 
 class GraphqlTest(unittest.TestCase):
@@ -61,7 +61,7 @@ class GraphqlTest(unittest.TestCase):
         client = answering({"data": dict(budget(998), repository={})}, {"data": dict(budget(996), repository={})})
         client.graphql("{ repository { name } }")
         client.graphql("{ repository { name } }")
-        self.assertEqual((client.points_spent, client.points_remaining), (4, 996))
+        self.assertEqual((client.points_spent, client.points_limit, client.points_remaining), (4, 5000, 996))
 
     def test_the_reserve_stops_the_reads(self):
         client = answering({"data": budget(150)})
