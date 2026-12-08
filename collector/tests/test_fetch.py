@@ -242,6 +242,16 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(fresh[0]["full"], True)
         self.assertEqual(len(client.queries), 2)
 
+    def test_until_the_history_was_read_once_a_known_page_does_not_end_the_walk(self):
+        horizon = 0
+        pages = [[self.closed_node(1)], [self.closed_node(2), self.closed_node(3)]]
+        client = CannedClient(closed_pages=[list(page) for page in pages])
+        fresh, exhausted = fetch.scan_closed(client, {1: ago(DAY), 3: ago(DAY)}, horizon, quiet, settled=False)
+        self.assertEqual(([record["n"] for record in fresh], exhausted, len(client.queries)), ([2], False, 2))
+        client = CannedClient(closed_pages=[list(page) for page in pages])
+        fresh, exhausted = fetch.scan_closed(client, {1: ago(DAY), 3: ago(DAY)}, horizon, quiet)
+        self.assertEqual(([record["n"] for record in fresh], exhausted, len(client.queries)), ([], False, 1))
+
     def test_a_page_that_times_out_is_asked_for_in_smaller_pieces(self):
         horizon = NOW - 91 * DAY
         client = CannedClient(closed_pages=[[self.closed_node(1)], [self.closed_node(2), self.closed_node(3)]], slow_closed_sizes=(100, 50))

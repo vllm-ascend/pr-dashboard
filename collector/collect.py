@@ -370,7 +370,7 @@ def _read_details(client, numbers: list[int], what: str, problems: list[str]):
         return {}, {}, False
 
 
-def gather(client, args, state_dir: str, detail: dict, closed: dict, now: int, cutoff_ms: int, horizon_ms: int):
+def gather(client, args, state_dir: str, detail: dict, closed: dict, now: int, cutoff_ms: int, horizon_ms: int, settled: bool = True):
     """Read from GitHub what the saved state lacks, saving after every phase.
 
     Returns ``(light, detail, closed, failed, in_scope, problems)``: the scan
@@ -419,7 +419,7 @@ def gather(client, args, state_dir: str, detail: dict, closed: dict, now: int, c
             # The records read so far are kept as the scan goes: reading the
             # whole history takes longer than one run the first time.
             new_closed, stopped_early = fetch.scan_closed(
-                client, known, horizon_ms, log.info, args.max_closed_pages, save=lambda: _checkpoint(state_dir, closed=closed), into=closed
+                client, known, horizon_ms, log.info, args.max_closed_pages, save=lambda: _checkpoint(state_dir, closed=closed), into=closed, settled=settled
             )
             if stopped_early:
                 problems.append("已关闭 PR 未读取完整")
@@ -505,14 +505,20 @@ def main(argv: list[str] | None = None, client: GitHubClient | None = None) -> i
         len(maintainers),
     )
 
+    # Whether an earlier run reached the oldest closed PR. Until one has, a
+    # page of already-read PRs does not end the scan: the older ones are still missing.
+    closed_settled = bool(_read_json(os.path.join(args.state, STATE_SYNC), {}).get("closedSettled"))
+
     # 2. What the previous runs read.
     saved_light, detail, closed = load_state(args.state)
     log.info("state: %d open PRs and %d closed PRs already read", len(detail), len(closed))
 
     # 3. What is missing.
     light, detail, closed, failed, in_scope, problems = gather(
-        client, args, args.state, detail, closed, now, cutoff_ms, horizon_ms
+        client, args, args.state, detail, closed, now, cutoff_ms, horizon_ms, closed_settled
     )
+
+    closed_settled_now = closed_settled or (not args.offline and not args.skip_closed and not any(problem.startswith("已关闭") for problem in problems))
 
     # A counted PR that could not be read either keeps its previous record or,
     # if there is none, is left out of the queue until a later run reads it.
@@ -563,7 +569,7 @@ def main(argv: list[str] | None = None, client: GitHubClient | None = None) -> i
     previous_runs = _read_json(os.path.join(args.state, STATE_SYNC), {}).get("runs", 0)
     _write_json(
         os.path.join(args.state, STATE_SYNC),
-        {"lastRun": model.ms_iso(now), "runs": previous_runs + 1, "complete": complete},
+        {"lastRun": model.ms_iso(now), "runs": previous_runs + 1, "complete": complete, "closedSettled": closed_settled_now},
     )
     log.info(
         "done in %ds: %d GraphQL points, %d requests, %s; %d PRs published",

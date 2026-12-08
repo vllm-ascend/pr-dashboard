@@ -389,11 +389,14 @@ def scan_closed(
     max_pages: int = 0,
     save: Callable[[], None] | None = None,
     into: dict[int, dict] | None = None,
+    settled: bool = True,
 ) -> tuple[list[dict], bool]:
     """The closed PRs that changed since they were last read.
 
     Walks the closed PRs from the most recently updated one and stops at the
-    first page in which nothing changed since it was last read. ``known`` maps
+    first page in which nothing changed since it was last read, unless
+    ``settled`` is false: the earlier pages were then never read, so the walk
+    goes on to the oldest closed PR. ``known`` maps
     a PR number to the ``updatedAt`` already stored for it. A page GitHub
     cannot deliver is asked for again with fewer PRs; if even that fails the
     scan returns what it has, and the second value says it stopped early.
@@ -443,7 +446,7 @@ def scan_closed(
             log("closed page: %d read, %d new", len(nodes), len(fresh))
             past_window = len(in_window) < len(nodes)
             unchanged = all(known.get(node["number"]) == node["updatedAt"] for node in in_window)
-            if past_window or unchanged or not connection["pageInfo"]["hasNextPage"]:
+            if past_window or (unchanged and settled) or not connection["pageInfo"]["hasNextPage"]:
                 return fresh, False
             after = connection["pageInfo"]["endCursor"]
     except BudgetExhausted:

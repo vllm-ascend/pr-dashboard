@@ -190,7 +190,7 @@ class MainTest(unittest.TestCase):
             self.assertEqual((len(summary["people"]["trend"]["m"]), summary["people"]["trend"]["w"][-1]), (1, "12-07"))
             bob = next(o for o in summary["people"]["owners"] if o["login"] == "bob")
             self.assertEqual((bob["win"]["365"]["reviews"], len(bob["tr"]["w"])), (0, stats.TREND_WEEKS))
-            self.assertEqual(collect._read_json(os.path.join(state, collect.STATE_SYNC), {})["runs"], 1)
+            self.assertEqual(collect._read_json(os.path.join(state, collect.STATE_SYNC), {}), {"lastRun": ago(0), "runs": 1, "complete": True, "closedSettled": True})
 
             # Second run: the counted PR is read again, the other open PRs are
             # still fresh, and the closed PRs did not change.
