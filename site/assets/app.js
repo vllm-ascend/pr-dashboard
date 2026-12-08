@@ -28,7 +28,21 @@
   var SIZE_BUCKETS = ['<100 行', '100–500 行', '500–2000 行', '>2000 行'];
   var ASSOC_LABEL = { MEMBER: '成员', COLLABORATOR: '协作者', CONTRIBUTOR: '贡献者', NONE: '外部' };
   var ASSOC_ORDER = ['MEMBER', 'COLLABORATOR', 'CONTRIBUTOR', 'NONE'];
-  var WINDOWS = [7, 30, 90];
+  // Statistics windows of the people tables: days (0 is all time), the unit
+  // of the trend line and how many of its points are shown.
+  var WINDOWS = [
+    { d: 7, l: '近 7 天', u: 'd', n: 7, t: '每日 review' },
+    { d: 30, l: '近 30 天', u: 'd', n: 30, t: '每日 review' },
+    { d: 90, l: '近 90 天', u: 'w', n: 13, t: '每周 review' },
+    { d: 180, l: '近 180 天', u: 'w', n: 26, t: '每周 review' },
+    { d: 365, l: '近 1 年', u: 'w', n: 52, t: '每周 review' },
+    { d: 0, l: '全部', u: 'm', n: 0, t: '每月 review' }
+  ];
+  var TREND_UNIT = { d: '每日', w: '每周', m: '每月' };
+  function windowOf(p) {
+    var d = p.window === undefined ? 30 : +p.window;
+    return WINDOWS.filter(function (w) { return w.d === d; })[0] || WINDOWS[1];
+  }
   var TAB_TITLES = { overview: '', queue: 'PR 队列', codeowners: 'Codeowner', maintainers: 'Maintainer' };
   var TABS = ['overview', 'queue', 'codeowners', 'maintainers'];
 
@@ -423,11 +437,27 @@
       return (va - vb) * dir || a.login.localeCompare(b.login);
     };
   }
-  function spark(wk) {
-    var W = 104, H = 24, max = Math.max.apply(null, wk) || 1;
-    var pts = wk.map(function (v, i) { return (i * W / 12).toFixed(1) + ',' + (H - 2 - v / max * (H - 4)).toFixed(1); }).join(' ');
-    var text = '近 13 周每周 ' + Math.min.apply(null, wk) + ' 到 ' + max + ' 个';
-    return '<svg viewBox="0 0 ' + W + ' ' + H + '" aria-hidden="true"><polyline points="' + pts + '" fill="none" stroke="var(--fg)" stroke-width="1.5" stroke-linejoin="round"/></svg><span class="sr-only">' + text + '</span>';
+  function spark(values, w) {
+    var W = 104, H = 24, last = values.length - 1, max = Math.max.apply(null, values) || 1;
+    var x = function (i) { return (last ? i * W / last : W / 2).toFixed(1); };
+    var y = function (v) { return (H - 2 - v / max * (H - 4)).toFixed(1); };
+    var pts = values.map(function (v, i) { return x(i) + ',' + y(v); }).join(' ');
+    var labels = SUM.people.trend[w.u], unit = TREND_UNIT[w.u];
+    var dot = last ? '' : '<circle cx="' + x(0) + '" cy="' + y(values[0]) + '" r="2" fill="var(--fg)"/>';
+    return '<svg viewBox="0 0 ' + W + ' ' + H + '" aria-hidden="true"><title>' + labels[labels.length - 1] + ' 之前 ' + values.length + ' ' + (w.u === 'd' ? '天' : w.u === 'w' ? '周' : '个月') + '</title><polyline points="' + pts + '" fill="none" stroke="var(--fg)" stroke-width="1.5" stroke-linejoin="round"/>' + dot + '</svg><span class="sr-only">' + unit + ' ' + Math.min.apply(null, values) + ' 到 ' + max + ' 个</span>';
+  }
+  function trendOf(r, w) { return w.n ? r.tr[w.u].slice(-w.n) : r.tr.m; }
+  function actVal(r, k) { return k in r.v ? (k === 'sub' ? (r.v.reviews ? r.v.sub / r.v.reviews : null) : r.v[k]) : r[k]; }
+  function actHead(f) {
+    return thSort('reviews', 'review', f, 'n') + thSort('ap', 'approve', f, 'n') + thSort('cr', 'request changes', f, 'n') + thSort('sub', '有效 review 占比', f, 'n') + thSort('inline', '行内评论', f, 'n');
+  }
+  function windowField(id, w) {
+    return '<div class="field"><span class="sr-only" id="' + id + '">统计窗口</span><div class="seg" role="group" aria-labelledby="' + id + '">' + WINDOWS.map(function (o) { return '<button type="button" data-act="window" data-w="' + o.d + '" aria-pressed="' + (w === o ? 'true' : 'false') + '">' + o.l + '</button>'; }).join('') + '</div></div>';
+  }
+  // The cells of the shared review columns; ``middle`` is what a table puts between the inline comments and the merges.
+  function actCells(r, w, middle) {
+    return '<td class="n">' + fmt(r.v.reviews) + '</td><td class="n">' + fmt(r.v.ap) + '</td><td class="n">' + fmt(r.v.cr) + '</td>' + ratioCell(r.v.sub, r.v.reviews) +
+      '<td class="n">' + fmt(r.v.inline) + '</td>' + middle + '<td class="n">' + fmt(r.v.merges) + '</td><td class="spark">' + spark(trendOf(r, w), w) + '</td>';
   }
   function subCounts(c, kind) {
     var sub = [];
@@ -438,41 +468,41 @@
   }
   function renderCodeowners(el, p, keepBar) {
     if (!PRS.length && !SUM.people.owners.length) { el.innerHTML = noDataBox(); return; }
+    var w = windowOf(p);
     var f = { q: (p.q || '').toLowerCase(), role: p.role || '', sort: p.sort || 'pending', dir: p.dir || DEFAULT_DIR[p.sort || 'pending'] };
     var rows = SUM.people.owners.map(function (o) {
-      return { login: o.login, name: o.name, rules: o.rules, isM: o.isM, pending: o.pending.total, owner: o.pending.owner, recheck: o.pending.recheck, requested: o.pending.requested, oldest: o.pending.oldest, touched: o.touched, responded: o.responded, resp: o.resp };
+      return { login: o.login, name: o.name, rules: o.rules, isM: o.isM, pending: o.pending.total, owner: o.pending.owner, recheck: o.pending.recheck, requested: o.pending.requested, oldest: o.pending.oldest, touched: o.touched, responded: o.responded, resp: o.resp, tr: o.tr, v: o.win[w.d] };
     }).filter(function (r) { return (!f.q || r.login.indexOf(f.q) >= 0 || r.name.toLowerCase().indexOf(f.q) >= 0) && (!f.role || (f.role === 'm') === r.isM); })
-      .sort(bySort(f, function (r, k) { return k === 'ratio' ? (r.touched ? r.responded / r.touched : null) : r[k]; }));
-    var head = '<thead><tr><th class="sticky-col" scope="col">账号</th>' + thSort('pending', '待处理', f, 'n') + thSort('oldest', '最长等待', f, 'n') + thSort('rules', '规则数', f, 'n') + thSort('ratio', '介入比例', f, 'n') + thSort('resp', '首次评审中位时长', f, 'n') + thSort('requested', '待响应请求', f, 'n') + '</tr></thead>';
+      .sort(bySort(f, function (r, k) { return k === 'ratio' ? (r.touched ? r.responded / r.touched : null) : actVal(r, k); }));
+    var head = '<thead><tr><th class="sticky-col" scope="col">账号</th>' + thSort('pending', '待处理', f, 'n') + thSort('oldest', '最长等待', f, 'n') + thSort('rules', '规则数', f, 'n') + thSort('ratio', '介入比例', f, 'n') + thSort('resp', '首次评审中位时长', f, 'n') + thSort('requested', '待响应请求', f, 'n') +
+      actHead(f) + thSort('merges', 'merge', f, 'n') + '<th scope="col">' + w.t + '</th></tr></thead>';
     var bar = '<div class="filters" data-od-id="codeowners-filters"><div class="field"><label for="c-q">搜索</label><input id="c-q" type="search" data-f="q" placeholder="账号" value="' + esc(p.q || '') + '"></div>' +
-      sel('c-role', '身份', 'role', opt('', '全部身份', f.role) + opt('m', 'maintainer', f.role) + opt('o', '非 maintainer', f.role)) + '</div>';
-    var html = rows.length ? '<p class="result"><span>' + rows.length + ' 个 owner' + (f.role || f.q ? '（符合筛选条件）' : '') + '，其中 ' + rows.filter(function (r) { return r.pending > 0; }).length + ' 个有待处理 PR。</span></p>' +
+      sel('c-role', '身份', 'role', opt('', '全部身份', f.role) + opt('m', 'maintainer', f.role) + opt('o', '非 maintainer', f.role)) + windowField('c-wl', w) + '</div>';
+    var html = rows.length ? '<p class="result"><span>' + rows.length + ' 个 owner' + (f.role || f.q ? '（符合筛选条件）' : '') + '，其中 ' + rows.filter(function (r) { return r.pending > 0; }).length + ' 个有待处理 PR。</span><span>有效 review：正文非空或含行内评论。</span></p>' +
       '<div class="tbl-wrap" data-od-id="codeowners-table"><table>' + head + '<tbody>' + rows.map(function (r) {
         var sub = subCounts(r);
         return '<tr>' + personCell(r.login, r.isM, null) +
           '<td class="n"><div class="cell2"><b>' + fmt(r.pending) + '</b>' + (sub.length ? '<span class="sub">' + sub.join('，') + '</span>' : '') + '</div></td>' +
           '<td class="n">' + (r.oldest ? days(r.oldest) : '<span class="dash">—</span>') + '</td><td class="n">' + r.rules + '</td>' +
-          ratioCell(r.responded, r.touched) + '<td class="n">' + dur(r.resp) + '</td><td class="n">' + r.requested + '</td></tr>';
+          ratioCell(r.responded, r.touched) + '<td class="n">' + dur(r.resp) + '</td><td class="n">' + r.requested + '</td>' + actCells(r, w, '') + '</tr>';
       }).join('') + '</tbody></table></div>' : emptyBox('无符合条件的 owner', '请调整搜索条件。', '<button type="button" class="btn dark" data-act="clear">清除筛选</button>');
     paint(el, 'c-body', bar, html + '<p class="note">介入比例：名下待处理的 PR 中已提交 review 的比例。首次评审中位时长：PR 创建到其首次 review 的中位时长。</p>', keepBar);
   }
   function renderMaintainers(el, p, keepBar) {
     if (!PRS.length && !SUM.people.maintainers.length) { el.innerHTML = noDataBox(); return; }
-    var w = WINDOWS.indexOf(+p.window) >= 0 ? +p.window : 30;
+    var w = windowOf(p);
     var f = { q: (p.q || '').toLowerCase(), sort: p.sort || 'reviews', dir: p.dir || DEFAULT_DIR[p.sort || 'reviews'] };
-    var rows = SUM.people.maintainers.map(function (m) { return { login: m.login, name: m.name, isO: m.isO, pending: m.pending.total, owner: m.pending.owner, recheck: m.pending.recheck, requested: m.pending.requested, wk: m.wk, v: m.win[w] }; })
+    var rows = SUM.people.maintainers.map(function (m) { return { login: m.login, name: m.name, isO: m.isO, pending: m.pending.total, owner: m.pending.owner, recheck: m.pending.recheck, requested: m.pending.requested, tr: m.tr, v: m.win[w.d] }; })
       .filter(function (r) { return !f.q || r.login.indexOf(f.q) >= 0 || r.name.toLowerCase().indexOf(f.q) >= 0; })
-      .sort(bySort(f, function (r, k) { return k === 'pending' ? r.pending : k === 'sub' ? (r.v.reviews ? r.v.sub / r.v.reviews : null) : r.v[k]; }));
-    var head = '<thead><tr><th class="sticky-col" scope="col">账号</th>' + thSort('pending', '待处理', f, 'n') + thSort('reviews', 'review', f, 'n') + thSort('ap', 'approve', f, 'n') + thSort('cr', 'request changes', f, 'n') + thSort('sub', '有效 review 占比', f, 'n') + thSort('inline', '行内评论', f, 'n') + thSort('resp', '首次评审中位时长', f, 'n') + thSort('merges', 'merge', f, 'n') + '<th scope="col">近 13 周 review</th></tr></thead>';
-    var bar = '<div class="filters" data-od-id="maintainers-filters"><div class="field"><label for="m-q">搜索</label><input id="m-q" type="search" data-f="q" placeholder="账号" value="' + esc(p.q || '') + '"></div>' +
-      '<div class="field"><span class="sr-only" id="m-wl">统计窗口</span><div class="seg" role="group" aria-labelledby="m-wl">' + WINDOWS.map(function (d) { return '<button type="button" data-act="window" data-w="' + d + '" aria-pressed="' + (w === d ? 'true' : 'false') + '">近 ' + d + ' 天</button>'; }).join('') + '</div></div></div>';
+      .sort(bySort(f, function (r, k) { return k === 'pending' ? r.pending : actVal(r, k); }));
+    var head = '<thead><tr><th class="sticky-col" scope="col">账号</th>' + thSort('pending', '待处理', f, 'n') + actHead(f) + thSort('resp', '首次评审中位时长', f, 'n') + thSort('merges', 'merge', f, 'n') + '<th scope="col">' + w.t + '</th></tr></thead>';
+    var bar = '<div class="filters" data-od-id="maintainers-filters"><div class="field"><label for="m-q">搜索</label><input id="m-q" type="search" data-f="q" placeholder="账号" value="' + esc(p.q || '') + '"></div>' + windowField('m-wl', w) + '</div>';
     var html = '<p class="result"><span>' + rows.length + ' 个 committer</span><span>有效 review：正文非空或含行内评论。</span></p>' +
       (rows.length ? '<div class="tbl-wrap" data-od-id="maintainers-table"><table>' + head + '<tbody>' + rows.map(function (r) {
         var sub = subCounts(r, true);
         return '<tr>' + personCell(r.login, null, r.isO) +
           '<td class="n"><div class="cell2"><b>' + fmt(r.pending) + '</b>' + (sub.length ? '<span class="sub">' + sub.join('，') + '</span>' : '') + '</div></td>' +
-          '<td class="n">' + fmt(r.v.reviews) + '</td><td class="n">' + fmt(r.v.ap) + '</td><td class="n">' + fmt(r.v.cr) + '</td>' + ratioCell(r.v.sub, r.v.reviews) +
-          '<td class="n">' + fmt(r.v.inline) + '</td><td class="n">' + dur(r.v.resp) + '</td><td class="n">' + fmt(r.v.merges) + '</td><td class="spark">' + spark(r.wk) + '</td></tr>';
+          actCells(r, w, '<td class="n">' + dur(r.v.resp) + '</td>') + '</tr>';
       }).join('') + '</tbody></table></div>' : emptyBox('无符合条件的 committer', '请调整搜索条件。', '<button type="button" class="btn dark" data-act="clear">清除筛选</button>')) +
       '<p class="note">首次评审中位时长：其评审过的 PR 从创建到首次 review 的中位时长。不计机器人和作者本人的 review。</p>';
     paint(el, 'm-body', bar, html, keepBar);
