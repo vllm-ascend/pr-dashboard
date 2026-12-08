@@ -12,10 +12,16 @@ on:
     # Every hour, a little past the hour to stay clear of the rush.
     - cron: "25 * * * *"
   workflow_dispatch:
+    inputs:
+      rebuild:
+        description: "Rebuild from the saved state only, without asking GitHub (for a change to the rules or the wording)"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
       - "collector/**"
+      - "!collector/tests/**"
       - ".github/workflows/collect.yml"
 
 permissions:
@@ -55,7 +61,12 @@ jobs:
         timeout-minutes: 75
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 -m collector.collect --state state --out data
+          REBUILD: ${{ inputs.rebuild || false }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "$REBUILD" = "true" ]; then args+=(--offline); fi
+          python3 -m collector.collect --state state --out data "${args[@]}"
 
       # Also after a failed or timed-out Collect: the next run would otherwise
       # start cold again and read everything a second time. The branch is one

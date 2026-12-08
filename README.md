@@ -59,7 +59,8 @@ GitHub API ──采集器──> data 分支（state/ 与 data/*.json）──>
 
 采集和发布是两个独立的工作流：
 
-- `.github/workflows/collect.yml`：定时（每小时）、手动，或 `main` 上 `collector/` 的改动触发。只采集，把状态和 `summary.json`、`prs.json` 写回 `data` 分支，不发布。
+- `.github/workflows/collect.yml`：定时（每小时）、手动，或 `main` 上 `collector/` 的改动触发（`collector/tests/` 不算）。只采集，把状态和 `summary.json`、`prs.json` 写回 `data` 分支，不发布。
+  手动触发时可以勾选 **rebuild**：只用已保存的状态离线重建页面数据，不访问 GitHub，几秒完成。改了判定规则或提示文案后用这个。
 - `.github/workflows/deploy.yml`：`main` 上 `site/` 的改动触发，或在一次采集成功完成后触发。从 `data` 分支取最新数据发布到 GitHub Pages，不采集。
 
 所以改页面样式不会启动采集，采集失败也不会挡住页面改动上线；此时发布的是上一次采集成功的数据。
