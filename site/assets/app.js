@@ -471,6 +471,24 @@
     if (kind && c.requested) sub.push(c.requested + ' 个待响应请求');
     return sub;
   }
+  // The PRs that wait for each person and are at most ``days`` old. Without a
+  // window the counts collected for every open PR are used.
+  function pendingWithin(days) {
+    if (!days) return null;
+    var out = {};
+    PRS.forEach(function (pr) {
+      if (pr.ageDays > days) return;
+      Object.keys(pr.pending || {}).forEach(function (login) {
+        var why = pr.pending[login], c = out[login] || (out[login] = { total: 0, owner: 0, sole: 0, recheck: 0, requested: 0, oldest: 0 });
+        c.total++;
+        if (why.indexOf('owner') >= 0 || why.indexOf('owner_sole') >= 0) { c.owner++; c.oldest = Math.max(c.oldest, pr.ageDays); }
+        if (why.indexOf('owner_sole') >= 0) c.sole++;
+        if (why.indexOf('recheck') >= 0) c.recheck++;
+        if (why.indexOf('requested') >= 0) c.requested++;
+      });
+    });
+    return out;
+  }
   // One row per owner and per committer: a person who is both has one row.
   function peopleRows() {
     var rows = {};
@@ -485,8 +503,10 @@
   function renderPeople(el, p, keepBar) {
     var w = windowOf(p);
     var f = { q: (p.q || '').toLowerCase(), role: p.role || '', sort: p.sort || 'reviews', dir: p.dir || DEFAULT_DIR[p.sort || 'reviews'] };
+    var within = pendingWithin(w.d);
     var rows = peopleRows().map(function (r) {
-      return { login: r.login, name: r.name, isM: r.isM, isO: r.isO, rules: r.rules, tr: r.tr, t: trendOf(r, w), v: r.win[w.d], pending: r.pending.total, owner: r.pending.owner, recheck: r.pending.recheck, requested: r.pending.requested };
+      var p = within ? within[r.login] || { total: 0, owner: 0, recheck: 0, requested: 0 } : r.pending;
+      return { login: r.login, name: r.name, isM: r.isM, isO: r.isO, rules: r.rules, tr: r.tr, t: trendOf(r, w), v: r.win[w.d], pending: p.total, owner: p.owner, recheck: p.recheck, requested: p.requested };
     }).filter(function (r) { return (!f.q || r.login.indexOf(f.q) >= 0 || r.name.toLowerCase().indexOf(f.q) >= 0) && (!f.role || (f.role === 'm' ? r.isM : r.isO)); })
       .sort(bySort(f, function (r, k) { return k === 'pending' ? r.pending : actVal(r, k); }));
     var head = '<thead><tr><th class="sticky-col" scope="col">账号</th>' + thSort('pending', '待处理', f, 'n') + actHead(f) + thSort('resp', '首次评审中位时长', f, 'n') + thSort('merges', 'merge', f, 'n') + thSort('rules', '规则数', f, 'n') + thSort('trend', w.t, f, 'n') + '</tr></thead>';
