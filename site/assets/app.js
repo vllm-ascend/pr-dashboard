@@ -43,8 +43,10 @@
     var d = p.window === undefined ? 30 : +p.window;
     return WINDOWS.filter(function (w) { return w.d === d; })[0] || WINDOWS[1];
   }
-  var TAB_TITLES = { overview: '', queue: 'PR 队列', codeowners: 'Codeowner', maintainers: 'Maintainer' };
-  var TABS = ['overview', 'queue', 'codeowners', 'maintainers'];
+  var TAB_TITLES = { overview: '', queue: 'PR 队列', people: '人员' };
+  var TABS = ['overview', 'queue', 'people'];
+  // The two tables that shared this page before it had one.
+  var OLD_TABS = { codeowners: 'o', maintainers: 'm' };
 
   // ===== 数据 =====
   var MODE = 'loading', LOAD_ERROR = '';
@@ -117,6 +119,7 @@
   function parseHash() {
     var h = location.hash.replace(/^#\/?/, ''), parts = h.split('?'), tab = TABS.indexOf(parts[0]) >= 0 ? parts[0] : 'overview', params = {};
     new URLSearchParams(parts[1] || '').forEach(function (v, k) { params[k] = v; });
+    if (OLD_TABS[parts[0]]) { tab = 'people'; params.role = params.role === undefined ? OLD_TABS[parts[0]] : params.role; history.replaceState(null, '', '#/people?' + new URLSearchParams(params)); }
     return { tab: tab, params: params };
   }
   function hrefFor(tab, params) {
@@ -157,8 +160,7 @@
     else if (!PRS.length && r.tab === 'overview') el.innerHTML = noDataBox();
     else if (r.tab === 'overview') renderOverview(el, p);
     else if (r.tab === 'queue') renderQueue(el, p, keepBars);
-    else if (r.tab === 'codeowners') renderCodeowners(el, p, keepBars);
-    else renderMaintainers(el, p, keepBars);
+    else renderPeople(el, p, keepBars);
     keepBars = false;
     if (p.at && r.tab === 'overview') { var sec = document.getElementById('overview-' + p.at); if (sec) { sec.scrollIntoView(); sec.focus({ preventScroll: true }); } }
     if (pendingFocus) { var t = document.querySelector(pendingFocus); pendingFocus = null; if (t) t.focus(); }
@@ -265,7 +267,7 @@
 
   // ===== PR 队列 =====
   var PER = 50;
-  var DEFAULT_DIR = { wait: 'desc', size: 'asc', number: 'asc', pending: 'desc', oldest: 'desc', rules: 'desc', ratio: 'desc', resp: 'asc', requested: 'desc', reviews: 'desc', ap: 'desc', cr: 'desc', sub: 'desc', inline: 'desc', merges: 'desc' };
+  var DEFAULT_DIR = { wait: 'desc', size: 'asc', number: 'asc', pending: 'desc', rules: 'desc', resp: 'asc', reviews: 'desc', ap: 'desc', cr: 'desc', sub: 'desc', inline: 'desc', merges: 'desc' };
   function queueFilters(p) {
     return { state: p.state || '', area: p.area || '', pending: p.pending || '', assoc: p.assoc || '', label: p.label || '', age: p.age || '', q: (p.q || '').toLowerCase(), sort: p.sort || 'wait', dir: p.dir || DEFAULT_DIR[p.sort || 'wait'], page: Math.max(1, parseInt(p.page, 10) || 1) };
   }
@@ -418,7 +420,7 @@
     paint(el, 'q-body', '<p class="lede">待处理的全部 PR。</p>' + filterBar(f), html, keepBar);
   }
 
-  // ===== Codeowner 与 Maintainer 两张人表 =====
+  // ===== 人员表 =====
   function personCell(login, isM, isO) {
     var tags = [];
     if (isM) tags.push('<span class="tag blue">maintainer</span>');
@@ -466,46 +468,36 @@
     if (kind && c.requested) sub.push(c.requested + ' 个待响应请求');
     return sub;
   }
-  function renderCodeowners(el, p, keepBar) {
-    if (!PRS.length && !SUM.people.owners.length) { el.innerHTML = noDataBox(); return; }
-    var w = windowOf(p);
-    var f = { q: (p.q || '').toLowerCase(), role: p.role || '', sort: p.sort || 'pending', dir: p.dir || DEFAULT_DIR[p.sort || 'pending'] };
-    var rows = SUM.people.owners.map(function (o) {
-      return { login: o.login, name: o.name, rules: o.rules, isM: o.isM, pending: o.pending.total, owner: o.pending.owner, recheck: o.pending.recheck, requested: o.pending.requested, oldest: o.pending.oldest, touched: o.touched, responded: o.responded, resp: o.resp, tr: o.tr, v: o.win[w.d] };
-    }).filter(function (r) { return (!f.q || r.login.indexOf(f.q) >= 0 || r.name.toLowerCase().indexOf(f.q) >= 0) && (!f.role || (f.role === 'm') === r.isM); })
-      .sort(bySort(f, function (r, k) { return k === 'ratio' ? (r.touched ? r.responded / r.touched : null) : actVal(r, k); }));
-    var head = '<thead><tr><th class="sticky-col" scope="col">账号</th>' + thSort('pending', '待处理', f, 'n') + thSort('oldest', '最长等待', f, 'n') + thSort('rules', '规则数', f, 'n') + thSort('ratio', '介入比例', f, 'n') + thSort('resp', '首次评审中位时长', f, 'n') + thSort('requested', '待响应请求', f, 'n') +
-      actHead(f) + thSort('merges', 'merge', f, 'n') + '<th scope="col">' + w.t + '</th></tr></thead>';
-    var bar = '<div class="filters" data-od-id="codeowners-filters"><div class="field"><label for="c-q">搜索</label><input id="c-q" type="search" data-f="q" placeholder="账号" value="' + esc(p.q || '') + '"></div>' +
-      sel('c-role', '身份', 'role', opt('', '全部身份', f.role) + opt('m', 'maintainer', f.role) + opt('o', '非 maintainer', f.role)) + windowField('c-wl', w) + '</div>';
-    var html = rows.length ? '<p class="result"><span>' + rows.length + ' 个 owner' + (f.role || f.q ? '（符合筛选条件）' : '') + '，其中 ' + rows.filter(function (r) { return r.pending > 0; }).length + ' 个有待处理 PR。</span><span>有效 review：正文非空或含行内评论。</span></p>' +
-      '<div class="tbl-wrap" data-od-id="codeowners-table"><table>' + head + '<tbody>' + rows.map(function (r) {
-        var sub = subCounts(r);
-        return '<tr>' + personCell(r.login, r.isM, null) +
-          '<td class="n"><div class="cell2"><b>' + fmt(r.pending) + '</b>' + (sub.length ? '<span class="sub">' + sub.join('，') + '</span>' : '') + '</div></td>' +
-          '<td class="n">' + (r.oldest ? days(r.oldest) : '<span class="dash">—</span>') + '</td><td class="n">' + r.rules + '</td>' +
-          ratioCell(r.responded, r.touched) + '<td class="n">' + dur(r.resp) + '</td><td class="n">' + r.requested + '</td>' + actCells(r, w, '') + '</tr>';
-      }).join('') + '</tbody></table></div>' : emptyBox('无符合条件的 owner', '请调整搜索条件。', '<button type="button" class="btn dark" data-act="clear">清除筛选</button>');
-    paint(el, 'c-body', bar, html + '<p class="note">介入比例：名下待处理的 PR 中已提交 review 的比例。首次评审中位时长：PR 创建到其首次 review 的中位时长。</p>', keepBar);
+  // One row per owner and per committer: a person who is both has one row.
+  function peopleRows() {
+    var rows = {};
+    (SUM.people.owners || []).forEach(function (o) { rows[o.login] = { login: o.login, name: o.name, isM: false, isO: true, rules: o.rules, win: o.win, tr: o.tr, pending: o.pending }; });
+    (SUM.people.maintainers || []).forEach(function (m) {
+      var row = rows[m.login];
+      if (row) { row.isM = true; row.pending = m.pending; row.win = m.win; row.tr = m.tr; }
+      else rows[m.login] = { login: m.login, name: m.name, isM: true, isO: false, rules: 0, win: m.win, tr: m.tr, pending: m.pending };
+    });
+    return Object.values(rows);
   }
-  function renderMaintainers(el, p, keepBar) {
-    if (!PRS.length && !SUM.people.maintainers.length) { el.innerHTML = noDataBox(); return; }
+  function renderPeople(el, p, keepBar) {
     var w = windowOf(p);
-    var f = { q: (p.q || '').toLowerCase(), sort: p.sort || 'reviews', dir: p.dir || DEFAULT_DIR[p.sort || 'reviews'] };
-    var rows = SUM.people.maintainers.map(function (m) { return { login: m.login, name: m.name, isO: m.isO, pending: m.pending.total, owner: m.pending.owner, recheck: m.pending.recheck, requested: m.pending.requested, tr: m.tr, v: m.win[w.d] }; })
-      .filter(function (r) { return !f.q || r.login.indexOf(f.q) >= 0 || r.name.toLowerCase().indexOf(f.q) >= 0; })
+    var f = { q: (p.q || '').toLowerCase(), role: p.role || '', sort: p.sort || 'reviews', dir: p.dir || DEFAULT_DIR[p.sort || 'reviews'] };
+    var rows = peopleRows().map(function (r) {
+      return { login: r.login, name: r.name, isM: r.isM, isO: r.isO, rules: r.rules, tr: r.tr, v: r.win[w.d], pending: r.pending.total, owner: r.pending.owner, recheck: r.pending.recheck, requested: r.pending.requested };
+    }).filter(function (r) { return (!f.q || r.login.indexOf(f.q) >= 0 || r.name.toLowerCase().indexOf(f.q) >= 0) && (!f.role || (f.role === 'm' ? r.isM : r.isO)); })
       .sort(bySort(f, function (r, k) { return k === 'pending' ? r.pending : actVal(r, k); }));
-    var head = '<thead><tr><th class="sticky-col" scope="col">账号</th>' + thSort('pending', '待处理', f, 'n') + actHead(f) + thSort('resp', '首次评审中位时长', f, 'n') + thSort('merges', 'merge', f, 'n') + '<th scope="col">' + w.t + '</th></tr></thead>';
-    var bar = '<div class="filters" data-od-id="maintainers-filters"><div class="field"><label for="m-q">搜索</label><input id="m-q" type="search" data-f="q" placeholder="账号" value="' + esc(p.q || '') + '"></div>' + windowField('m-wl', w) + '</div>';
-    var html = '<p class="result"><span>' + rows.length + ' 个 committer</span><span>有效 review：正文非空或含行内评论。</span></p>' +
-      (rows.length ? '<div class="tbl-wrap" data-od-id="maintainers-table"><table>' + head + '<tbody>' + rows.map(function (r) {
+    var head = '<thead><tr><th class="sticky-col" scope="col">账号</th>' + thSort('pending', '待处理', f, 'n') + actHead(f) + thSort('resp', '首次评审中位时长', f, 'n') + thSort('merges', 'merge', f, 'n') + thSort('rules', '规则数', f, 'n') + '<th scope="col">' + w.t + '</th></tr></thead>';
+    var bar = '<div class="filters" data-od-id="people-filters"><div class="field"><label for="p-q">搜索</label><input id="p-q" type="search" data-f="q" placeholder="账号" value="' + esc(p.q || '') + '"></div>' +
+      sel('p-role', '身份', 'role', opt('', '全部身份', f.role) + opt('m', 'maintainer', f.role) + opt('o', 'codeowner', f.role)) + windowField('p-wl', w) + '</div>';
+    var html = rows.length ? '<p class="result"><span>' + rows.length + ' 人</span><span>有效 review：正文非空或含行内评论。</span></p>' +
+      '<div class="tbl-wrap" data-od-id="people-table"><table>' + head + '<tbody>' + rows.map(function (r) {
         var sub = subCounts(r, true);
-        return '<tr>' + personCell(r.login, null, r.isO) +
+        return '<tr>' + personCell(r.login, r.isM, r.isO) +
           '<td class="n"><div class="cell2"><b>' + fmt(r.pending) + '</b>' + (sub.length ? '<span class="sub">' + sub.join('，') + '</span>' : '') + '</div></td>' +
-          actCells(r, w, '<td class="n">' + dur(r.v.resp) + '</td>') + '</tr>';
-      }).join('') + '</tbody></table></div>' : emptyBox('无符合条件的 committer', '请调整搜索条件。', '<button type="button" class="btn dark" data-act="clear">清除筛选</button>')) +
+          actCells(r, w, '<td class="n">' + dur(r.v.resp) + '</td>') + '<td class="n">' + (r.rules ? r.rules : '<span class="dash">—</span>') + '</td></tr>';
+      }).join('') + '</tbody></table></div>' : emptyBox('无符合条件的人', '请调整搜索条件。', '<button type="button" class="btn dark" data-act="clear">清除筛选</button>') +
       '<p class="note">首次评审中位时长：其评审过的 PR 从创建到首次 review 的中位时长。不计机器人和作者本人的 review。</p>';
-    paint(el, 'm-body', bar, html, keepBar);
+    paint(el, 'p-body', bar, html, keepBar);
   }
 
   // ===== 加载、空、错误、过期四种状态 =====
@@ -519,7 +511,7 @@
   }
   function skeletonFor(tab) {
     var sk = function (w) { return '<span class="sk" style="width:' + w + '"></span>'; };
-    var cols = tab === 'maintainers' ? 10 : tab === 'codeowners' ? 7 : 7;
+    var cols = tab === 'people' ? 11 : 7;
     var table = '<div class="tbl-wrap" aria-hidden="true"><table><thead><tr>' + rep(cols, '<th>' + sk('70%') + '</th>') + '</tr></thead><tbody>' + rep(10, '<tr>' + rep(cols, '<td>' + sk('80%') + '</td>') + '</tr>') + '</tbody></table></div>';
     var top = tab === 'overview'
       ? '<div aria-hidden="true"><div class="sk h32" style="width:200px"></div><div class="sk h28" style="margin-top:16px"></div><div class="sk" style="width:40%;margin-top:24px"></div></div>'
@@ -562,7 +554,7 @@
     if (act === 'window') { p.window = b.getAttribute('data-w'); go(route.tab, p, false); return; }
     if (act === 'sort') {
       key = b.getAttribute('data-key');
-      cur = p.sort || (route.tab === 'codeowners' ? 'pending' : route.tab === 'maintainers' ? 'reviews' : 'wait');
+      cur = p.sort || (route.tab === 'people' ? 'reviews' : 'wait');
       if (cur === key) p.dir = (p.dir || DEFAULT_DIR[key]) === 'asc' ? 'desc' : 'asc';
       else { p.sort = key; p.dir = DEFAULT_DIR[key]; }
       if (route.tab === 'queue') p.page = 1;
