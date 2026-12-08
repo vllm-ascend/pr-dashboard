@@ -1,10 +1,10 @@
 """Issues: what is open, how long they wait for a first answer, and who replies.
 
-One scan reads every issue updated in the last year, open or closed, with
-its labels and its first comments. The open ones make the queue, the closed
-ones the flow of issues coming and going, and the comments the reply counts
-of the people tables. Nothing is kept between runs: the scan is cheap enough
-to be repeated whole.
+Two scans read every open issue, and every issue updated in the last year
+that is closed now, with their labels and their first comments. The open ones
+make the queue, the closed ones the flow of issues coming and going, and the
+comments the reply counts of the people tables. Nothing is kept between
+runs: the scans are cheap enough to be repeated whole.
 """
 from __future__ import annotations
 
@@ -24,7 +24,6 @@ PAGE_SIZES = (100, 50, 25)
 TYPE_LABELS = ("bug", "feature request", "new model", "documentation", "RFC")
 TYPE_PREFIXES = (("[bug", "bug"), ("[rfc", "RFC"), ("[feature", "feature request"), ("[doc", "documentation"))
 UNTYPED = "未分类"
-MODULE_PREFIX = "module:"
 # Whose comment counts as an answer from the project.
 INSIDERS = ("MEMBER", "OWNER", "COLLABORATOR")
 
@@ -89,7 +88,6 @@ def classify(node: dict) -> dict:
         "aa": node.get("authorAssociation") or "NONE",
         "lab": labels,
         "type": issue_type(node["title"], labels),
-        "mods": [name[len(MODULE_PREFIX):] for name in labels if name.startswith(MODULE_PREFIX)],
         "nc": node["comments"]["totalCount"],
         "lc": comments[-1]["login"] if comments else "",
         "state": state,
@@ -138,25 +136,25 @@ def first_answer_hours(node: dict) -> float | None:
 # -- the scan --------------------------------------------------------------
 
 
-def scan(client: GitHubClient, now: int, log) -> list[dict]:
-    """Every issue updated in the last ``ISSUE_DAYS`` days, open or closed.
+def scan(client: GitHubClient, log, *, closed: bool = False) -> list[dict]:
+    """Every open issue, or with ``closed`` every issue closed or otherwise
+    updated in the last ``ISSUE_DAYS`` days.
 
     A page GitHub cannot deliver is asked for again with fewer issues; if
     even that fails the scan raises :class:`GitHubError` and the run keeps
     the issues of the previous one.
     """
-    since = model.ms_iso(now - ISSUE_DAYS * model.MS_PER_DAY)
+    variables = {"owner": client.owner, "repo": client.repo, "states": ["CLOSED"] if closed else ["OPEN"], "after": None, "first": PAGE_SIZES[0]}
+    if closed:
+        variables["since"] = model.ms_iso(model.now_ms() - ISSUE_DAYS * model.MS_PER_DAY)
     nodes: list[dict] = []
-    after: str | None = None
     size_index = 0
     try:
         while True:
             size = PAGE_SIZES[size_index]
+            variables["first"] = size
             try:
-                page = client.graphql(
-                    queries.ISSUES_PAGE,
-                    {"owner": client.owner, "repo": client.repo, "since": since, "after": after, "first": size},
-                )
+                page = client.graphql(queries.ISSUES_PAGE, variables)
             except TransientError as err:
                 if size_index + 1 < len(PAGE_SIZES):
                     size_index += 1
@@ -170,9 +168,14 @@ def scan(client: GitHubClient, now: int, log) -> list[dict]:
             log("issue page: %d read, %d in all", len(connection["nodes"]), len(nodes))
             if not connection["pageInfo"]["hasNextPage"]:
                 return nodes
-            after = connection["pageInfo"]["endCursor"]
+            variables["after"] = connection["pageInfo"]["endCursor"]
     except (KeyError, TypeError) as err:
         raise GitHubError(f"the issue page did not have the expected shape: {err!r}") from err
+
+
+def read_all(client: GitHubClient, log) -> list[dict]:
+    """The open issues and the recently closed ones, the open ones first."""
+    return scan(client, log) + scan(client, log, closed=True)
 
 
 # -- aggregates ------------------------------------------------------------

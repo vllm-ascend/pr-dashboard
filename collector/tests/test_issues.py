@@ -37,11 +37,11 @@ class ClassifyTest(unittest.TestCase):
 
     def test_type_comes_from_the_label_then_the_title(self):
         self.assertEqual(issues.classify(issue_node(1, labels=["bug", "module:ops"]))["type"], "bug")
+        self.assertEqual(issues.classify(issue_node(1, labels=["bug", "module:ops"]))["lab"], ["bug", "module:ops"])
         self.assertEqual(issues.classify(issue_node(1, title="[RFC]: something", labels=["RFC"]))["type"], "RFC")
         self.assertEqual(issues.classify(issue_node(1, title="[Feature]: x"))["type"], "feature request")
         self.assertEqual(issues.classify(issue_node(1, title="[Bug][Compilation]: x"))["type"], "bug")
         self.assertEqual(issues.classify(issue_node(1))["type"], issues.UNTYPED)
-        self.assertEqual(issues.classify(issue_node(1, labels=["module:ops", "module:core"]))["mods"], ["ops", "core"])
 
 
 class AggregateTest(unittest.TestCase):
@@ -80,17 +80,24 @@ class AggregateTest(unittest.TestCase):
 class ScanTest(unittest.TestCase):
     def test_pages_are_followed_until_the_end(self):
         client = CannedClient(issue_pages=[[issue_node(1)], [issue_node(2), issue_node(3)]])
-        nodes = issues.scan(client, NOW, quiet)
+        nodes = issues.scan(client, quiet)
         self.assertEqual([node["number"] for node in nodes], [1, 2, 3])
         self.assertEqual(len(client.queries), 2)
 
     def test_a_page_that_times_out_is_asked_for_in_smaller_pieces(self):
         client = CannedClient(issue_pages=[[issue_node(1)], [issue_node(2), issue_node(3)]], slow_closed_sizes=(100, 50))
-        self.assertEqual(len(issues.scan(client, NOW, quiet)), 3)
+        self.assertEqual(len(issues.scan(client, quiet)), 3)
         self.assertEqual(len(client.queries), 4)
 
+    def test_the_open_issues_and_the_closed_ones_are_read_apart(self):
+        client = CannedClient(issue_pages=[[issue_node(1)], [issue_node(2, state="CLOSED", closed_days_ago=3)]])
+        self.assertEqual([node["number"] for node in issues.read_all(client, quiet)], [1, 2])
+        first, second = (query for query in client.queries)
+        self.assertEqual((client.variables[0]["states"], "since" in client.variables[0]), (["OPEN"], False))
+        self.assertEqual((client.variables[1]["states"], "since" in client.variables[1]), (["CLOSED"], True))
+
     def test_nothing_read_is_not_an_error(self):
-        self.assertEqual(issues.scan(CannedClient(), NOW, quiet), [])
+        self.assertEqual(issues.scan(CannedClient(), quiet), [])
 
 
 class RunTest(unittest.TestCase):

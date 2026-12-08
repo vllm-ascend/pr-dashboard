@@ -220,6 +220,7 @@ class CannedClient(GitHubClient):
         self.open_pages = list(open_pages or [])
         self.closed_pages = list(closed_pages or [])
         self.issue_pages = list(issue_pages or [])
+        self.variables = []
         self.files = files or {}
         self.mergeable_states = mergeable or {}
         # Answers to the search API, in the order asked; 0 once used up.
@@ -239,6 +240,7 @@ class CannedClient(GitHubClient):
         self._check_budget()  # the real _send starts with the same guard
         query = payload["query"]
         self.queries.append(query)
+        self.variables.append(dict(payload["variables"]))
         self.request_count += 1
         data = {"rateLimit": self.rate}
         repository = data.setdefault("repository", {})

@@ -366,7 +366,7 @@ def read_issues(client, args, state_dir: str, now: int, people: list[str], notes
     if args.offline:
         return dict(saved, complete=False)
     try:
-        nodes = issues.scan(client, now, log.info)
+        nodes = issues.read_all(client, log.info)
     except GitHubError as err:
         log.warning("the issues could not be read: %s", str(err)[:160])
         notes.append("Issue 未读取，沿用上一轮数据" if saved else "Issue 数据暂缺")

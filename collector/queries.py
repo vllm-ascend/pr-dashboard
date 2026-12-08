@@ -151,10 +151,10 @@ FILES_AFTER = document(FILES_AFTER)
 CONTEXTS_AFTER = document(CONTEXTS_AFTER)
 ISSUES_PAGE = document(
     """
-query($owner: String!, $repo: String!, $since: DateTime!, $after: String, $first: Int!) {
+query($owner: String!, $repo: String!, $states: [IssueState!], $since: DateTime, $after: String, $first: Int!) {
   rateLimit { limit cost remaining resetAt }
   repository(owner: $owner, name: $repo) {
-    issues(first: $first, after: $after, states: [OPEN, CLOSED], filterBy: {since: $since}, orderBy: {field: UPDATED_AT, direction: DESC}) {
+    issues(first: $first, after: $after, states: $states, filterBy: {since: $since}, orderBy: {field: UPDATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
       nodes { ...issueNode }
     }
