@@ -457,10 +457,12 @@
   function windowField(id, w) {
     return '<div class="field"><span class="sr-only" id="' + id + '">统计窗口</span><div class="seg" role="group" aria-labelledby="' + id + '">' + WINDOWS.map(function (o) { return '<button type="button" data-act="window" data-w="' + o.d + '" aria-pressed="' + (w === o ? 'true' : 'false') + '">' + o.l + '</button>'; }).join('') + '</div></div>';
   }
-  // The cells of the shared review columns; ``middle`` is what a table puts between the inline comments and the merges.
-  function actCells(r, w, middle) {
+  // The cells of the review columns, in the order of their headers:
+  // reviews, approve, request changes, the ratio, inline comments,
+  // ``middle``, merges, ``late``, the trend line.
+  function actCells(r, w, middle, late) {
     return '<td class="n">' + fmt(r.v.reviews) + '</td><td class="n">' + fmt(r.v.ap) + '</td><td class="n">' + fmt(r.v.cr) + '</td>' + ratioCell(r.v.sub, r.v.reviews) +
-      '<td class="n">' + fmt(r.v.inline) + '</td>' + middle + '<td class="n">' + fmt(r.v.merges) + '</td><td class="spark">' + spark(trendOf(r, w), w) + '</td>';
+      '<td class="n">' + fmt(r.v.inline) + '</td>' + middle + '<td class="n">' + fmt(r.v.merges) + '</td>' + late + '<td class="spark">' + spark(trendOf(r, w), w) + '</td>';
   }
   function subCounts(c, kind) {
     var sub = [];
@@ -495,7 +497,7 @@
         var sub = subCounts(r, true);
         return '<tr>' + personCell(r.login, r.isM, r.isO) +
           '<td class="n"><div class="cell2"><b>' + fmt(r.pending) + '</b>' + (sub.length ? '<span class="sub">' + sub.join('，') + '</span>' : '') + '</div></td>' +
-          actCells(r, w, '<td class="n">' + dur(r.v.resp) + '</td>') + '<td class="n">' + (r.rules ? r.rules : '<span class="dash">—</span>') + '</td></tr>';
+          actCells(r, w, '<td class="n">' + dur(r.v.resp) + '</td>', '<td class="n">' + (r.rules ? r.rules : '<span class="dash">—</span>') + '</td>') + '</tr>';
       }).join('') + '</tbody></table></div>' : emptyBox('无符合条件的人', '请调整搜索条件。', '<button type="button" class="btn dark" data-act="clear">清除筛选</button>') +
       '<p class="note">首次评审中位时长：其评审过的 PR 从创建到首次 review 的中位时长。不计机器人和作者本人的 review。</p>';
     paint(el, 'p-body', bar, html, keepBar);
