@@ -79,7 +79,7 @@ main{padding-top:var(--s-7);padding-bottom:var(--s-9)}
 .scope-bar>span{display:flex;align-items:center;justify-content:center;height:100%;min-width:0;border-radius:var(--r-xs);font-size:var(--fs-12);color:var(--fg);white-space:nowrap;overflow:hidden}
 .scope-bar .in{background:#1f6feb;color:#fff}
 .scope-bar .ex-draft{background:#d0d7de;color:var(--fg)}
-.scope-bar .ex-conflict{background:#e07b39;color:#fff}
+.scope-bar .ex-conflict{background:#c2560a;color:#fff}
 .scope-bar .ex-old{background:#7a5af8;color:#fff}
 .scope-legend{list-style:none;margin:var(--s-5) 0 0;padding:0;display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-7);font-size:var(--fs-13)}
 .scope-legend b{font-weight:600;margin-left:var(--s-2)}
