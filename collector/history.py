@@ -1,9 +1,8 @@
 """Monthly PR counts for the months the collector does not read PR by PR.
 
-The collector keeps the last 13 weeks of closed PRs, each with its review
-history. A monthly chart reaches back a year, and reading every closed PR of
-a year for three counts would cost more than everything else together. The
-search API answers a count per month in one request, so that is what is used.
+The closed PRs the collector reads carry reviews, not the labels and sizes
+that tell a PR opened from one closed. The search API answers a count per
+month in one request, so that is what is used.
 """
 from __future__ import annotations
 

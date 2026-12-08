@@ -288,9 +288,13 @@ def build(
     closed_records = [record for number, record in closed.items() if number not in open_numbers]
     open_records = [entry["d"] for number, entry in detail.items() if number in open_numbers]
     starts = model.week_starts(now)
+    trend: dict = {}
     pending = stats.pending_stats(prs)
     owner_counts = codeowners.rule_counts(rules)
 
+    # Owners and maintainers are both read for their review history.
+    people = sorted(maintainers + [login for login in owner_counts if login not in maintainers])
+    activity = stats.activity(open_records + closed_records, people, now, trend=trend)
     owner_rows = []
     for row in stats.owner_stats(prs, owner_counts, maintainers):
         owner_rows.append(
@@ -302,10 +306,11 @@ def build(
                 "touched": row["touched"],
                 "responded": row["responded"],
                 "resp": row["resp"],
+                "win": stats.windows_of(activity[row["login"]]),
+                "tr": activity[row["login"]]["tr"],
                 "pending": pending.get(row["login"], stats.zero_pending()),
             }
         )
-    activity = stats.activity(open_records + closed_records, maintainers, now, starts)
     maintainer_rows = [
         dict(row, name=names.get(row["login"], row["login"]))
         for row in stats.maintainer_rows(maintainers, activity, set(owner_counts), pending)
@@ -330,7 +335,7 @@ def build(
         ],
         "labels": [name for name, _ in labels.most_common(LABEL_CHOICES)],
         "sources": {"codeowners": counts["codeowners_sha"], "committers": counts["committers_sha"]},
-        "people": {"owners": owner_rows, "maintainers": maintainer_rows, "pending": pending},
+        "people": {"owners": owner_rows, "maintainers": maintainer_rows, "pending": pending, "trend": trend},
     }
     return prs, summary
 
@@ -406,12 +411,16 @@ def gather(client, args, state_dir: str, detail: dict, closed: dict, now: int, c
     if out_of_budget:
         problems.append("API 额度已用尽")
 
-    # Recently updated closed PRs, for review and merge history.
+    # Closed PRs, for the review and merge history.
     new_closed: list[dict] = []
     if not args.skip_closed and not out_of_budget:
         known = {number: record["updated"] for number, record in closed.items()}
         try:
-            new_closed, stopped_early = fetch.scan_closed(client, known, horizon_ms, log.info, args.max_closed_pages)
+            # The records read so far are kept as the scan goes: reading the
+            # whole history takes longer than one run the first time.
+            new_closed, stopped_early = fetch.scan_closed(
+                client, known, horizon_ms, log.info, args.max_closed_pages, save=lambda: _checkpoint(state_dir, closed=closed), into=closed
+            )
             if stopped_early:
                 problems.append("已关闭 PR 未读取完整")
         except BudgetExhausted:
@@ -422,8 +431,6 @@ def gather(client, args, state_dir: str, detail: dict, closed: dict, now: int, c
         except Exception:
             log.exception("closed PRs could not be read")
             problems.append("已关闭 PR 未读取")
-        for record in new_closed:
-            closed[record["n"]] = record
         closed = {
             number: record
             for number, record in closed.items()
@@ -449,7 +456,8 @@ def main(argv: list[str] | None = None, client: GitHubClient | None = None) -> i
     started = time.time()
     now = model.now_ms()
     cutoff_ms = cutoff_ms_of(now)
-    horizon_ms = now - model.ACTIVITY_DAYS * model.MS_PER_DAY
+    # Every closed PR feeds the review history: the people tables reach back a year and more.
+    horizon_ms = 0
     if client is None:
         token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
         if not token and not args.offline:

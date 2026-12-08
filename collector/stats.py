@@ -8,8 +8,13 @@ from __future__ import annotations
 from . import model
 from .model import MS_PER_DAY, MS_PER_HOUR, iso_ms, ms_iso
 
-WINDOWS = (7, 30, 90)
+# Days per statistics window on the people tables; 0 is all time.
+WINDOWS = (7, 30, 90, 180, 365, 0)
 WEEKS = 13
+# Review counts per day are kept for the two shortest windows, per week for
+# the three longest ones (the current week included), per month for all time.
+TREND_DAYS = 30
+TREND_WEEKS = 53
 # A PR counts when it is open, not a draft, at most this old, and mergeable.
 SCOPE_DAYS = 90
 
@@ -126,20 +131,37 @@ def owner_stats(prs: list[dict], rule_counts: dict[str, int], maintainers: list[
     return sorted(rows.values(), key=lambda row: (-row["rules"], row["login"]))
 
 
-def _new_activity() -> dict:
+def within(at: int, now: int, days: int) -> bool:
+    """Whether a moment lies in a window of ``days`` before ``now``; 0 is every moment."""
+    return days == 0 or at >= now - days * MS_PER_DAY
+
+
+def _new_activity(weeks: int) -> dict:
     return {
-        "wk": [0] * WEEKS,
+        "tr": {"d": [0] * TREND_DAYS, "w": [0] * weeks, "m": {}},
         "win": {days: {"reviews": 0, "ap": 0, "cr": 0, "sub": 0, "inline": 0, "merges": 0} for days in WINDOWS},
     }
 
 
-def activity(records: list[dict], maintainers: list[str], now: int, starts: list[int]) -> dict[str, dict]:
-    """Review and merge activity per maintainer, for the 7/30/90-day windows and the last 13 weeks.
+def activity(
+    records: list[dict],
+    logins: list[str],
+    now: int,
+    starts: list[int] | None = None,
+    trend: dict | None = None,
+) -> dict[str, dict]:
+    """Review and merge activity per person, for each window and for the trend line.
 
     ``records`` are open and closed PRs alike. A review by the PR author is
     the author replying in a comment thread, not a review, and is skipped.
+    Each person gets ``tr`` (review counts per day, per week and per month),
+    ``win`` (the numbers of each window) and ``resp`` (the median hours from a
+    PR's creation to its first review by them, per window). ``trend``, when
+    given, receives the label of every day, week and month of ``tr``.
     """
-    stats = {login: _new_activity() for login in maintainers}
+    starts = model.week_starts(now, TREND_WEEKS) if starts is None else starts
+    stamps = model.day_starts(now, TREND_DAYS)
+    stats = {login: _new_activity(len(starts)) for login in logins}
     first_review: dict[tuple[str, int], int] = {}
     created_of: dict[int, int] = {}
     # PRs whose stored reviews do not reach back to the first one: the earliest
@@ -168,13 +190,19 @@ def activity(records: list[dict], maintainers: list[str], now: int, starts: list
             key = (login, number)
             if key not in first_review or at < first_review[key]:
                 first_review[key] = at
+            counts = entry["tr"]
+            day = model.day_index(at, stamps)
+            if day is not None:
+                counts["d"][day] += 1
             week = model.week_index(at, starts)
             if week is not None:
-                entry["wk"][week] += 1
+                counts["w"][week] += 1
+            month = model.month_key(at)
+            counts["m"][month] = counts["m"].get(month, 0) + 1
             inline = raw[model.R_INLINE] or 0
             substantive = inline > 0 or (raw[model.R_BODY] or 0) > 0
             for days in WINDOWS:
-                if at >= now - days * MS_PER_DAY:
+                if within(at, now, days):
                     window = entry["win"][days]
                     window["reviews"] += 1
                     if raw[model.R_STATE] == "APPROVED":
@@ -188,7 +216,7 @@ def activity(records: list[dict], maintainers: list[str], now: int, starts: list
         merged_at = iso_ms(pr.get("merged")) if pr.get("merged") else None
         if merged_at is not None and merged_by in stats:
             for days in WINDOWS:
-                if merged_at >= now - days * MS_PER_DAY:
+                if within(merged_at, now, days):
                     stats[merged_by]["win"][days]["merges"] += 1
 
     latency: dict[str, dict[int, list[float]]] = {login: {days: [] for days in WINDOWS} for login in stats}
@@ -196,11 +224,29 @@ def activity(records: list[dict], maintainers: list[str], now: int, starts: list
         if number in incomplete:
             continue
         for days in WINDOWS:
-            if at >= now - days * MS_PER_DAY:
+            if within(at, now, days):
                 latency[login][days].append((at - created_of[number]) / MS_PER_HOUR)
     for login, windows in latency.items():
         stats[login]["resp"] = {days: median(values) for days, values in windows.items()}
+
+    # The months run from the first one in which anyone reviewed.
+    months = sorted({month for entry in stats.values() for month in entry["tr"]["m"]})
+    axis = model.month_keys(months[0], now) if months else [model.month_key(now)]
+    for entry in stats.values():
+        per_month = entry["tr"]["m"]
+        entry["tr"]["m"] = [per_month.get(month, 0) for month in axis]
+    if trend is not None:
+        trend.update(
+            d=[model.period_label(start) for start in stamps],
+            w=[model.period_label(start) for start in starts],
+            m=axis,
+        )
     return stats
+
+
+def windows_of(stats_of: dict) -> dict:
+    """The numbers of each window, by window length as the page reads it."""
+    return {str(days): dict(stats_of["win"][days], resp=stats_of["resp"][days]) for days in WINDOWS}
 
 
 def maintainer_rows(
@@ -210,16 +256,13 @@ def maintainer_rows(
     pending: dict[str, dict],
 ) -> list[dict]:
     """One row per committer, in roster order."""
-    rows = []
-    for login in maintainers:
-        stats_of = stats[login]
-        rows.append(
-            {
-                "login": login,
-                "isO": login in owner_logins,
-                "wk": stats_of["wk"],
-                "win": {str(days): dict(stats_of["win"][days], resp=stats_of["resp"][days]) for days in WINDOWS},
-                "pending": pending.get(login, zero_pending()),
-            }
-        )
-    return rows
+    return [
+        {
+            "login": login,
+            "isO": login in owner_logins,
+            "tr": stats[login]["tr"],
+            "win": windows_of(stats[login]),
+            "pending": pending.get(login, zero_pending()),
+        }
+        for login in maintainers
+    ]

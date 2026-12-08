@@ -115,44 +115,55 @@ class PeopleTest(unittest.TestCase):
             closed(2, created_days_ago=40, reviews=[review("m2", "APPROVED", 20 * DAY)]),
             dict(detail(n=3, created=ago(100 * DAY), author="x", reviews=[review("m1", "CHANGES_REQUESTED", 2 * DAY, body=10)])),
         ]
-        activity = stats.activity(history, ["m1", "m2"], starts=starts, now=NOW)
+        trend = {}
+        activity = stats.activity(history, ["m1", "m2"], now=NOW, starts=starts, trend=trend)
         week = model.week_index(NOW - 2 * DAY, starts)
-        self.assertEqual(activity["m1"], {
-            "wk": [0] * week + [1] + [0] * (12 - week),
-            "win": {
-                7: {"reviews": 1, "ap": 0, "cr": 1, "sub": 1, "inline": 0, "merges": 0},
-                30: {"reviews": 1, "ap": 0, "cr": 1, "sub": 1, "inline": 0, "merges": 0},
-                90: {"reviews": 1, "ap": 0, "cr": 1, "sub": 1, "inline": 0, "merges": 0},
-            },
-            "resp": {7: 98 * 24, 30: 98 * 24, 90: 98 * 24},
-        })
+        long = {"reviews": 1, "ap": 0, "cr": 1, "sub": 1, "inline": 0, "merges": 0}
+        self.assertEqual(activity["m1"]["win"], {7: long, 30: long, 90: long, 180: long, 365: long, 0: long})
+        self.assertEqual(activity["m1"]["resp"], {days: 98 * 24 for days in stats.WINDOWS})
         # The comment three days ago (Friday) fell in the same week; the approval twenty days ago two weeks earlier.
-        self.assertEqual(activity["m2"]["wk"][week], 1)
-        self.assertEqual(activity["m2"]["wk"][week - 2], 1)
-        self.assertEqual(sum(activity["m2"]["wk"]), 2)
-        self.assertEqual(activity["m2"]["win"], {
-            7: {"reviews": 1, "ap": 0, "cr": 0, "sub": 1, "inline": 2, "merges": 1},
-            30: {"reviews": 2, "ap": 1, "cr": 0, "sub": 1, "inline": 2, "merges": 1},
-            90: {"reviews": 2, "ap": 1, "cr": 0, "sub": 1, "inline": 2, "merges": 1},
-        })
+        self.assertEqual(activity["m2"]["tr"]["w"], [0] * (week - 2) + [1] + [0] + [1] + [0] * (12 - week))
+        recent = {"reviews": 1, "ap": 0, "cr": 0, "sub": 1, "inline": 2, "merges": 1}
+        earlier = {"reviews": 2, "ap": 1, "cr": 0, "sub": 1, "inline": 2, "merges": 1}
+        self.assertEqual(activity["m2"]["win"], {7: recent, 30: earlier, 90: earlier, 180: earlier, 365: earlier, 0: earlier})
         # First response on PR 1 after two days, on PR 2 after twenty; a bare approval is not substantive.
-        self.assertEqual(activity["m2"]["resp"], {7: 48, 30: (48 + 480) / 2, 90: (48 + 480) / 2})
+        self.assertEqual(activity["m2"]["resp"], {7: 48, **{days: (48 + 480) / 2 for days in (30, 90, 180, 365, 0)}})
+        # Per day for a month, per week for the weeks given, per month since the first review.
+        self.assertEqual(len(activity["m2"]["tr"]["d"]), stats.TREND_DAYS)
+        self.assertEqual(activity["m2"]["tr"]["d"][model.day_index(NOW - 3 * DAY, model.day_starts(NOW))], 1)
+        self.assertEqual(sum(activity["m2"]["tr"]["d"]), 2)
+        self.assertEqual((activity["m1"]["tr"]["m"][-1], sum(activity["m1"]["tr"]["m"])), (1, 1))
+        self.assertEqual(len(trend), 3)
+        self.assertEqual((len(trend["d"]), len(trend["w"]), len(trend["m"])), (stats.TREND_DAYS, 13, 2))
+        self.assertRegex(trend["d"][-1], r"^\d\d-\d\d$")
+        self.assertRegex(trend["m"][-1], r"^\d{4}-\d\d$")
 
     def test_no_latency_when_the_review_history_is_truncated(self):
         starts = model.week_starts(NOW)
         history = [closed(1, created_days_ago=100, full=False, reviews=[review("m1", "APPROVED", 2 * DAY)])]
         activity = stats.activity(history, ["m1"], starts=starts, now=NOW)
         self.assertEqual(activity["m1"]["win"][7]["reviews"], 1)
+        self.assertEqual(activity["m1"]["win"][0]["reviews"], 1)
         self.assertIsNone(activity["m1"]["resp"][7])
 
     def test_maintainer_rows_follow_the_roster(self):
         starts = model.week_starts(NOW)
-        activity = stats.activity([], ["m1", "m2"], starts=starts, now=NOW)
+        activity = stats.activity([], ["m1", "m2"], now=NOW)
         rows = stats.maintainer_rows(["m1", "m2"], activity, {"m2"}, {"m2": stats.zero_pending()})
         self.assertEqual([(row["login"], row["isO"]) for row in rows], [("m1", False), ("m2", True)])
-        self.assertEqual(set(rows[0]["win"]), {"7", "30", "90"})
-        self.assertEqual(rows[0]["win"]["7"], {"reviews": 0, "ap": 0, "cr": 0, "sub": 0, "inline": 0, "merges": 0, "resp": None})
-        self.assertEqual(rows[0]["wk"], [0] * 13)
+        self.assertEqual(set(rows[0]["win"]), {"7", "30", "90", "180", "365", "0"})
+        for window in rows[0]["win"].values():
+            self.assertEqual(window, {"reviews": 0, "ap": 0, "cr": 0, "sub": 0, "inline": 0, "merges": 0, "resp": None})
+        self.assertEqual(len(rows[0]["tr"]["w"]), stats.TREND_WEEKS)
+        self.assertEqual(rows[0]["tr"]["m"], [0])
+
+    def test_months_run_from_the_first_review_to_now(self):
+        last_year = review("m1", "APPROVED", 400 * DAY)
+        activity = stats.activity([closed(1, created_days_ago=410, reviews=[last_year])], ["m1", "m2"], now=NOW)
+        months = activity["m1"]["tr"]["m"]
+        self.assertEqual(len(months), 14)
+        self.assertEqual((months[0], months[-1], sum(months)), (1, 0, 1))
+        self.assertEqual(activity["m2"]["tr"]["m"], [0] * 14)
 
 
 if __name__ == "__main__":

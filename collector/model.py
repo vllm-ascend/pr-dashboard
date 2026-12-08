@@ -21,9 +21,6 @@ MS_PER_MINUTE = 60 * MS_PER_SECOND
 MS_PER_HOUR = 60 * MS_PER_MINUTE
 MS_PER_DAY = 24 * MS_PER_HOUR
 
-# Review activity is kept for 13 calendar weeks, which covers the 90-day window.
-ACTIVITY_DAYS = 13 * 7
-
 STATES = {
     "first_review": "待首审",
     "reviewed": "已审未批",
@@ -471,6 +468,41 @@ def week_starts(now: int, weeks: int = 13, tz_hours: int = 8) -> list[int]:
     local_now = datetime.fromtimestamp(now / MS_PER_SECOND, tz=timezone(timedelta(hours=tz_hours)))
     monday = local_now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=local_now.weekday())
     return [int((monday - timedelta(weeks=back)).timestamp() * MS_PER_SECOND) for back in reversed(range(weeks))]
+
+
+def day_starts(now: int, days: int = 30, tz_hours: int = 8) -> list[int]:
+    """Starts of the last ``days`` calendar days (Beijing time), oldest first."""
+    local_now = datetime.fromtimestamp(now / MS_PER_SECOND, tz=timezone(timedelta(hours=tz_hours)))
+    today = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    return [int((today - timedelta(days=back)).timestamp() * MS_PER_SECOND) for back in reversed(range(days))]
+
+
+def day_index(t: int, starts: list[int]) -> int | None:
+    index = (t - starts[0]) // MS_PER_DAY
+    return index if 0 <= index < len(starts) else None
+
+
+def month_key(t: int, tz_hours: int = 8) -> str:
+    """The calendar month (Beijing time) of a moment, as ``YYYY-MM``."""
+    local = datetime.fromtimestamp(t / MS_PER_SECOND, tz=timezone(timedelta(hours=tz_hours)))
+    return f"{local.year:04d}-{local.month:02d}"
+
+
+def month_keys(first: str, now: int) -> list[str]:
+    """Every month from ``first`` up to the one ``now`` is in, oldest first."""
+    year, month = (int(part) for part in first.split("-"))
+    local_now = datetime.fromtimestamp(now / MS_PER_SECOND, tz=timezone(timedelta(hours=8)))
+    keys = []
+    while (year, month) <= (local_now.year, local_now.month):
+        keys.append(f"{year:04d}-{month:02d}")
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+    return keys
+
+
+def period_label(t: int, tz_hours: int = 8) -> str:
+    """A day or a week start as ``MM-DD``."""
+    local = datetime.fromtimestamp(t / MS_PER_SECOND, tz=timezone(timedelta(hours=tz_hours)))
+    return f"{local.month:02d}-{local.day:02d}"
 
 
 def week_index(t: int, starts: list[int]) -> int | None:

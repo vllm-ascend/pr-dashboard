@@ -1,13 +1,14 @@
 """Fetch pull request data from GitHub.
 
 Three kinds of reads, cheapest first: a light scan of every open PR, full
-records for the PRs that need one, and recently updated closed PRs for the
+records for the PRs that need one, and closed PRs for the
 review history. Everything is normalised into small dictionaries right after
 fetching, so nothing downstream talks to the GraphQL shape.
 """
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 
 from . import model, queries
 from .github import BudgetExhausted, GitHubClient, GitHubError, TransientError
@@ -339,10 +340,12 @@ def fetch_details(client: GitHubClient, numbers: list[int], log) -> tuple[dict[i
 # Page sizes to step through when GitHub times out on a closed-PR page: one
 # PR with hundreds of long reviews is enough to make a page of 100 too slow.
 CLOSED_PAGE_SIZES = (100, 50, 25, 10)
+# Pages between two saves of the records read so far.
+CLOSED_SAVE_PAGES = 10
 
 
 def normalise_closed(client: GitHubClient, node: dict, horizon_ms: int) -> dict:
-    """A closed PR's record, keeping the reviews back to the activity window."""
+    """A closed PR's record, keeping the reviews back to the window edge."""
 
     def old_enough(nodes: list) -> bool:
         return _oldest_review_ms(nodes) < horizon_ms
@@ -378,19 +381,31 @@ def normalise_closed(client: GitHubClient, node: dict, horizon_ms: int) -> dict:
     }
 
 
-def scan_closed(client: GitHubClient, known: dict[int, str], horizon_ms: int, log, max_pages: int = 0) -> tuple[list[dict], bool]:
-    """Recently updated closed PRs.
+def scan_closed(
+    client: GitHubClient,
+    known: dict[int, str],
+    horizon_ms: int,
+    log,
+    max_pages: int = 0,
+    save: Callable[[], None] | None = None,
+    into: dict[int, dict] | None = None,
+) -> tuple[list[dict], bool]:
+    """The closed PRs that changed since they were last read.
 
     Walks the closed PRs from the most recently updated one and stops at the
     first page in which nothing changed since it was last read. ``known`` maps
     a PR number to the ``updatedAt`` already stored for it. A page GitHub
     cannot deliver is asked for again with fewer PRs; if even that fails the
     scan returns what it has, and the second value says it stopped early.
+
+    Every few pages ``save`` is called, and by then ``into`` holds the records
+    read so far: a run stopped midway hands over what it read.
     """
     fresh: list[dict] = []
     after: str | None = None
     pages = 0
     size_index = 0
+    pages_since_save = 0
     try:
         while True:
             if max_pages and pages >= max_pages:
@@ -417,7 +432,14 @@ def scan_closed(client: GitHubClient, known: dict[int, str], horizon_ms: int, lo
             for node in in_window:
                 if known.get(node["number"]) == node["updatedAt"]:
                     continue
-                fresh.append(normalise_closed(client, node, horizon_ms))
+                record = normalise_closed(client, node, horizon_ms)
+                fresh.append(record)
+                if into is not None:
+                    into[record["n"]] = record
+            pages_since_save += 1
+            if save is not None and pages_since_save >= CLOSED_SAVE_PAGES:
+                save()
+                pages_since_save = 0
             log("closed page: %d read, %d new", len(nodes), len(fresh))
             past_window = len(in_window) < len(nodes)
             unchanged = all(known.get(node["number"]) == node["updatedAt"] for node in in_window)

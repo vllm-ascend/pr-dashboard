@@ -6,7 +6,7 @@ import os
 import tempfile
 import unittest
 
-from .. import collect, history
+from .. import collect, history, stats
 from .helpers import CODEOWNERS, CONTRIBUTORS, DAY, HOUR, NOW, CannedClient, ago, closed_node, detail, light_node, pr_node, review_node
 
 
@@ -185,7 +185,11 @@ class MainTest(unittest.TestCase):
             self.assertEqual((alice["name"], alice["isO"], alice["win"]["7"]["merges"]), ("alice", True, 1))
             self.assertEqual(summary["sources"], {"codeowners": "co-sha", "committers": "cb-sha"})
             self.assertEqual(sorted(collect.load_state(state)[1]), [1, 2, 3, 4])
-            self.assertEqual(sorted(collect.load_state(state)[2]), [9])
+            # The closed PR updated 100 days ago is kept too: the history reaches back further than the queue.
+            self.assertEqual(sorted(collect.load_state(state)[2]), [9, 10])
+            self.assertEqual((len(summary["people"]["trend"]["m"]), summary["people"]["trend"]["w"][-1]), (1, "12-07"))
+            bob = next(o for o in summary["people"]["owners"] if o["login"] == "bob")
+            self.assertEqual((bob["win"]["365"]["reviews"], len(bob["tr"]["w"])), (0, stats.TREND_WEEKS))
             self.assertEqual(collect._read_json(os.path.join(state, collect.STATE_SYNC), {})["runs"], 1)
 
             # Second run: the counted PR is read again, the other open PRs are
