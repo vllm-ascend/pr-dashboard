@@ -9,8 +9,11 @@ name: Collect
 
 on:
   schedule:
-    # Every hour, a little past the hour to stay clear of the rush.
-    - cron: "25 * * * *"
+    # Three times an hour, a little past the hour to stay clear of the rush:
+    # GitHub delivers scheduled events late, or not at all, so more than one
+    # chance is needed for one collection an hour. The job itself keeps the
+    # cadence (see the "due" step below).
+    - cron: "13,33,53 * * * *"
   workflow_dispatch:
     inputs:
       rebuild:
@@ -57,8 +60,35 @@ jobs:
             echo "No data branch yet: this is a cold start."
           fi
 
+      # A scheduled run collects only when the last collection is older than
+      # this; the other two of the hour end here, without asking GitHub for anything.
+      - name: Is a collection due
+        id: due
+        if: github.event_name == 'schedule'
+        env:
+          MINUTES: 55
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, time, datetime
+          age = None
+          try:
+              with open("state/sync.json") as handle:
+                  moment = json.load(handle)["lastRun"]
+              collected = datetime.datetime.fromisoformat(moment.replace("Z", "+00:00")).timestamp() * 1000
+              age = (time.time() * 1000 - collected) / 60000
+          except (OSError, ValueError, KeyError, TypeError):
+              # No readable record of a collection: one is due.
+              pass
+          if age is None or age >= int(os.environ["MINUTES"]):
+              print("run=yes")
+          else:
+              print("run=no")
+          PY
+
       - name: Collect
         timeout-minutes: 75
+        if: github.event_name != 'schedule' || steps.due.outputs.run == 'yes'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REBUILD: ${{ inputs.rebuild || false }}
@@ -73,7 +103,7 @@ jobs:
       # commit that every run replaces; the previous state was fetched above,
       # so the push carries only the files that changed since.
       - name: Keep the state and the data for the next run
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (github.event_name != 'schedule' || steps.due.outputs.run == 'yes') }}
         run: |
           set -euo pipefail
           if [ -z "$(ls -A state 2>/dev/null)" ]; then
