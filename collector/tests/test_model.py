@@ -234,17 +234,17 @@ class StateTest(unittest.TestCase):
         # Nobody owns the files: the gate is satisfied, GitHub is not.
         unowned = self.analyse(files=["README.md"], decision="REVIEW_REQUIRED", gate=PASSED)
         self.assertEqual(unowned["state"], "first_review")
-        self.assertEqual(unowned["hints"], ["没有需要批准的 owner，任何 maintainer 批准即可"])
+        self.assertEqual(unowned["hints"], ["无需 owner 批准；需具备写权限账号的批准"])
         # An owner without write access approved; a maintainer is still needed.
         outside = self.analyse(reviews=[review("bob", "APPROVED", DAY)], decision="REVIEW_REQUIRED", gate=PASSED)
         self.assertEqual(outside["state"], "reviewed")
-        self.assertEqual(outside["hints"], ["owner 已批齐，GitHub 还要求一个有写权限账号的批准"])
+        self.assertEqual(outside["hints"], ["owner 已批准；GitHub 另需具备写权限账号的批准"])
         self.assertEqual(outside["ost"]["bob"]["st"], "ok")
 
     def test_ready_prs_say_what_still_blocks_the_merge(self):
         ready = self.analyse(reviews=[review("alice", "APPROVED", DAY)], gate=PASSED, unresolved=3, decision="CHANGES_REQUESTED")
         self.assertEqual(ready["state"], "ready")
-        self.assertEqual(ready["hints"], ["3 个评论线程没解决", "还有审稿人要求修改"])
+        self.assertEqual(ready["hints"], ["3 个评论线程未解决", "仍有评审人要求修改"])
 
     def test_a_request_for_a_waived_path_is_not_a_wait(self):
         # dave owns the tests tree, but tests/ut is waived: GitHub still asks

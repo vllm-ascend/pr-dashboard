@@ -277,10 +277,10 @@ def ci_status(gate: dict | None, jobs: dict[str, dict], labels: list[str], files
         # The gate job is created only once the jobs it depends on exist, so
         # an E2E run in flight has no ci-gate check yet.
         if any(job["status"] in CHECK_RUNNING for job in jobs.values()):
-            return {"ci": "IN_PROGRESS", "ciLabel": label, "ciWhy": "E2E 正在跑"}
-        return {"ci": None, "ciLabel": label, "ciWhy": "最新提交没有跑过 E2E。推送新提交不会触发，要等 maintainer 打标签或用 /run"}
+            return {"ci": "IN_PROGRESS", "ciLabel": label, "ciWhy": "E2E 运行中"}
+        return {"ci": None, "ciLabel": label, "ciWhy": "最新提交未运行 E2E；需 maintainer 添加标签或执行 /run"}
     if gate["status"] in CHECK_RUNNING:
-        return {"ci": "IN_PROGRESS", "ciLabel": label, "ciWhy": "ci-gate 还没出结果"}
+        return {"ci": "IN_PROGRESS", "ciLabel": label, "ciWhy": "ci-gate 尚未出结果"}
     if gate["conclusion"] == "SUCCESS":
         return {"ci": "SUCCESS", "ciLabel": label, "ciWhy": ""}
 
@@ -293,7 +293,7 @@ def ci_status(gate: dict | None, jobs: dict[str, dict], labels: list[str], files
         return {
             "ci": NEEDS_LABEL,
             "ciLabel": label,
-            "ciWhy": "ci-gate 是红的，只因为改了源码却没有 ready-precise 或 main2main 标签，E2E 没跑",
+            "ciWhy": "源码已变更但缺少 ready-precise 或 main2main 标签，E2E 未运行",
         }
     if failing:
         shown = "、".join(failing[:3]) + ("…" if len(failing) > 3 else "")
@@ -315,18 +315,18 @@ def merge_hints(state: str, *, dco: str | None, merge_state: str | None, unresol
     """
     hints = []
     if state in WAITING_STATES and decision == "REVIEW_REQUIRED" and gate_ok:
-        hints.append("owner 已批齐，GitHub 还要求一个有写权限账号的批准" if has_owners else "没有需要批准的 owner，任何 maintainer 批准即可")
+        hints.append("owner 已批准；GitHub 另需具备写权限账号的批准" if has_owners else "无需 owner 批准；需具备写权限账号的批准")
     if state == "ready":
         if unresolved:
-            hints.append(f"{unresolved} 个评论线程没解决")
+            hints.append(f"{unresolved} 个评论线程未解决")
         if decision == "CHANGES_REQUESTED":
-            hints.append("还有审稿人要求修改")
+            hints.append("仍有评审人要求修改")
         if dco and dco != "SUCCESS":
             hints.append("DCO 未通过")
         if merge_state == "BEHIND":
             hints.append("分支落后于 main")
         elif merge_state == "BLOCKED":
-            hints.append("还有其它合并条件没满足")
+            hints.append("其他合并条件未满足")
         elif merge_state == "UNSTABLE":
             hints.append("有非必需检查失败")
     return hints

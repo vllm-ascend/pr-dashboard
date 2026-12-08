@@ -236,7 +236,7 @@ class MainTest(unittest.TestCase):
             summary = self.load(out, "summary.json")
             self.assertEqual([(pr["n"], pr["state"]) for pr in self.load(out, "prs.json")], [(1, "first_review")])
             self.assertFalse(summary["complete"])
-            self.assertIn("已关闭 PR 的历史没有读到", summary["notes"][0])
+            self.assertIn("已关闭 PR 未读取", summary["notes"][0])
             # What was read before the failure is on disk for the next run.
             self.assertEqual(sorted(collect.load_state(state)[1]), [1])
             self.assertEqual([row["n"] for row in collect.load_state(state)[0]], [1])
@@ -270,8 +270,8 @@ class MainTest(unittest.TestCase):
         read = collect.fetch.fetch_details
         cases = [
             # The phase that breaks, what the page says, what is still published.
-            (1, ["计入的 PR 没有读完", "1 个计入的 PR 还没有读到完整数据"], []),
-            (3, ["范围外的 PR 没有读完"], [1]),
+            (1, ["计入的 PR 未读取完整", "1 个计入的 PR 尚无完整数据"], []),
+            (3, ["范围外的 PR 未读取完整"], [1]),
         ]
         for broken, expected, published in cases:
             with self.subTest(broken=broken), tempfile.TemporaryDirectory() as tmp:

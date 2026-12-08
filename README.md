@@ -2,7 +2,7 @@
 
 公开的 GitHub Pages 看板：<https://wangxiyuan.github.io/vllm-ascend-pr-dashboard/>
 
-回答三个问题：积压卡在哪一环、每个 PR 该谁审、每个 codeowner 和 maintainer 是否在响应。
+回答三个问题：积压状态分布一环、每个 PR 该谁审、每个 codeowner 和 maintainer 是否在响应。
 数据由 GitHub Actions 每小时采集一次，页面是纯静态的，看的人不需要登录，也不需要 token。
 
 ## 口径
@@ -35,16 +35,16 @@ run-selected-tests 都没有失败，并且 PR 没有 `ready-precise` / `main2ma
 
 **某个人在一个 PR 上的待处理原因**：
 
-- 等 owner 批：他名下的文件还没人批；只有他一个 owner 时标“唯一 owner”。
-- 等重看：他审过，作者之后又推了新提交。
-- 被点名未响应：有人请求他 review，他还没审。有几种点名不算：GitHub 会自动请求全部 code owner，所以已经属于“等 owner 批”的不再重复记这一项；
+- 待 owner 批准：他名下的文件还没人批；只有他一个 owner 时标“唯一 owner”。
+- 待复审：他审过，作者之后又推了新提交。
+- 待响应评审请求：有人请求他 review，他还没审。有几种点名不算：GitHub 会自动请求全部 code owner，所以已经属于“待 owner 批准”的不再重复记这一项；
   门禁声明不需要批准的路径（`SKIP(owner)`）引来的自动点名不算；名下的文件已被共同 owner 批准、PR 已经可以合并的，也不算——这两种情况 PR 并不在等他。
 
 **两张人表是两个独立维度**，不打分、不排名：
 
-- Codeowner：`.github/CODEOWNERS` 里的每个人。待处理数、最老等待、名下规则数、响应比例（名下区域的计入 PR 里他审过的占比）、首响中位、被点名未响应数。
+- Codeowner：`.github/CODEOWNERS` 里的每个人。待处理数、最老等待、名下规则数、介入比例（名下区域的计入 PR 里他审过的占比）、首次评审中位时长、待响应评审请求数。
 - Maintainer：`docs/source/community/contributors.md` 的 Committers 表。待处理数，以及近 7 / 30 / 90 天的 review、approve、request changes、
-  实质 review 占比（正文非空或带行内评论）、行内评论数、首响中位（PR 创建到他第一次 review）、merge 数和近 13 周趋势。
+  实质 review 占比（正文非空或带行内评论）、行内评论数、首次评审中位时长（PR 创建到他第一次 review）、merge 数和近 13 周趋势。
 
 两份名单每次采集都从 main 分支重新读取，CODEOWNERS 或 Committers 表变了，下一次更新就生效。
 
@@ -89,7 +89,7 @@ python3 -m http.server 8000 --directory site
 
 ## 已知限制
 
-- `/ignore-owner` 豁免没有建模：被豁免的 PR 仍按“等 owner 批”显示。
+- `/ignore-owner` 豁免没有建模：被豁免的 PR 仍按“待 owner 批准”显示。
 - “作者最后一次推送”取最近几个提交的最晚提交时间。来自 fork 的提交没有推送时间。
 - 一个 PR 改动超过 100 个文件或 100 条 review 时会分页读完；超过 1000 条 review 的只读最近 1000 条。评论线程只看前 100 条。
 - 审稿人要求修改之后、作者把已有的旧提交重新推上来（没有新提交）的情况，仍会显示“待作者修改”。

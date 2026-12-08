@@ -396,12 +396,12 @@ def gather(client, args, state_dir: str, detail: dict, closed: dict, now: int, c
         first = first[: args.max_details]
     if args.only_counted:
         rest = []
-    records, failed, out_of_budget = _read_details(client, first, "计入的 PR 没有读完", problems)
+    records, failed, out_of_budget = _read_details(client, first, "计入的 PR 未读取完整", problems)
     log.info("counted PRs read: %d, failed: %d", len(records), len(failed))
     detail = _keep_reads(detail, records, by_number, now)
     _checkpoint(state_dir, detail=detail)
     if out_of_budget:
-        problems.append("接口额度用完了")
+        problems.append("API 额度已用尽")
 
     # Recently updated closed PRs, for review and merge history.
     new_closed: list[dict] = []
@@ -410,15 +410,15 @@ def gather(client, args, state_dir: str, detail: dict, closed: dict, now: int, c
         try:
             new_closed, stopped_early = fetch.scan_closed(client, known, horizon_ms, log.info, args.max_closed_pages)
             if stopped_early:
-                problems.append("已关闭 PR 的历史没有读完")
+                problems.append("已关闭 PR 未读取完整")
         except BudgetExhausted:
-            problems.append("接口额度用完了")
+            problems.append("API 额度已用尽")
         except GitHubError as err:
             log.warning("closed PRs could not be read: %s", err)
-            problems.append("已关闭 PR 的历史没有读到")
+            problems.append("已关闭 PR 未读取")
         except Exception:
             log.exception("closed PRs could not be read")
-            problems.append("已关闭 PR 的历史没有读到")
+            problems.append("已关闭 PR 未读取")
         for record in new_closed:
             closed[record["n"]] = record
         closed = {
@@ -431,7 +431,7 @@ def gather(client, args, state_dir: str, detail: dict, closed: dict, now: int, c
 
     # The other open PRs only feed the review history.
     if not out_of_budget and rest:
-        more, more_failed, _ = _read_details(client, rest, "范围外的 PR 没有读完", problems)
+        more, more_failed, _ = _read_details(client, rest, "范围外的 PR 未读取完整", problems)
         failed.update(more_failed)
         detail = _keep_reads(detail, more, by_number, now)
         _checkpoint(state_dir, detail=detail)
@@ -511,11 +511,11 @@ def main(argv: list[str] | None = None, client: GitHubClient | None = None) -> i
     missing = sorted(number for number in in_scope if number not in detail)
     complete = not problems and not stale and not missing
     if problems:
-        notes.append("这次采集没有读完（" + "，".join(problems) + "），没读到的部分沿用了上一次的数据，下一次运行会补上。")
+        notes.append("本轮采集未完成（" + "，".join(problems) + "），未读取部分沿用上一轮数据。")
     if stale:
-        notes.append(f"{len(stale)} 个计入的 PR 这次没有读出来，沿用的是上一次的数据。")
+        notes.append(f"{len(stale)} 个计入的 PR 本轮未读取，沿用上一轮数据。")
     if missing:
-        notes.append(f"{len(missing)} 个计入的 PR 还没有读到完整数据，暂时不在队列里。")
+        notes.append(f"{len(missing)} 个计入的 PR 尚无完整数据，暂未列入队列。")
 
     # 4. The two files the page reads.
     names = display_names(detail, closed, light, codeowners_text, committers)
@@ -547,7 +547,7 @@ def main(argv: list[str] | None = None, client: GitHubClient | None = None) -> i
         client.request_count,
         f"{client.points_remaining} of {client.points_limit} GraphQL points left"
         if client.points_remaining is not None
-        else "an unknown number of GraphQL points left",
+        else "GraphQL points left: unknown",
         len(prs),
     )
     return 0

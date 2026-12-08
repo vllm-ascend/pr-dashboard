@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>vllm-ascend PR 评审看板</title>
-<meta name="description" content="vllm-ascend 的 PR 积压卡在哪、每个 PR 该谁审、codeowner 和 maintainer 的响应情况。">
+<meta name="description" content="vllm-ascend 的 PR 积压、待批准 owner，以及 codeowner 和 maintainer 的响应情况。">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="assets/style.css">
 </head>
@@ -13,7 +13,7 @@
 <header class="site-head wrap" data-od-id="site-header">
   <div class="title-row">
     <h1>vllm-ascend PR 评审看板</h1>
-    <span class="meta" id="meta">正在加载看板数据…</span>
+    <span class="meta" id="meta">加载数据中…</span>
   </div>
   <nav class="tabs" aria-label="看板页面" data-od-id="tabs">
     <a href="#/overview" data-tab="overview">概览</a>
@@ -44,8 +44,8 @@
 </main>
 
 <footer class="site-foot wrap" data-od-id="site-footer">
-  <p>口径：只统计 open、非 draft、无合并冲突、创建不超过 90 天的 PR。“等 owner 批”按合并门禁的规则计算：每个文件有一个 CODEOWNERS owner 批准即算通过，作者自己的 review 不算，机器人的 review 不算。</p>
-  <p>数据来自 GitHub 公开接口，由 GitHub Actions 定时采集，名单每次采集时重新读取。参考：<a href="https://github.com/vllm-project/vllm-ascend/blob/main/.github/CODEOWNERS">CODEOWNERS</a>，<a href="https://github.com/vllm-project/vllm-ascend/blob/main/docs/source/community/contributors.md">Committers 名单</a>，<a href="https://github.com/wangxiyuan/vllm-ascend-pr-dashboard">看板源码与采集记录</a>。</p>
+  <p>口径：只统计 open、非 draft、无合并冲突、创建不超过 90 天的 PR。owner 批准情况按合并门禁规则计算：每个文件至少一个 CODEOWNERS owner 批准；作者本人和机器人的 review 不计入。</p>
+  <p>数据来自 GitHub 公开接口，由 GitHub Actions 定时采集。参考：<a href="https://github.com/vllm-project/vllm-ascend/blob/main/.github/CODEOWNERS">CODEOWNERS</a>，<a href="https://github.com/vllm-project/vllm-ascend/blob/main/docs/source/community/contributors.md">Committers 名单</a>，<a href="https://github.com/wangxiyuan/vllm-ascend-pr-dashboard">看板源码</a>。</p>
 </footer>
 
 <script src="assets/app.js" defer></script>
