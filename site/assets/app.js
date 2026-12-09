@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  var HOUR = 3600000, DAY = 8640000;
+  var HOUR = 3600000, DAY = 86400000;
   var REPO = 'https://github.com/vllm-project/vllm-ascend';
   var BOARD = 'https://github.com/wangxiyuan/vllm-ascend-pr-dashboard';
   var ACTIONS_URL = BOARD + '/actions';
