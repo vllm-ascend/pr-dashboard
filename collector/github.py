@@ -21,6 +21,11 @@ API_VERSION = "2022-11-28"
 REQUEST_TIMEOUT_SECONDS = 40
 # Waits before retrying a connection-level failure (reset, timeout).
 NETWORK_RETRY_DELAYS_SECONDS = (5, 20, 60)
+# GitHub also limits the pace of requests ("secondary rate limit") and answers
+# 403 for a while. It passes; waiting is all that is needed.
+SECONDARY_WAITS = 3
+SECONDARY_WAIT_SECONDS = 30
+SECONDARY_WAIT_MAX_SECONDS = 120
 USER_AGENT = "vllm-ascend-pr-dashboard"
 
 
@@ -42,6 +47,15 @@ class BudgetExhausted(GitHubError):
 def _describe(err: urllib.error.HTTPError) -> str:
     body = err.read().decode("utf-8", "replace")
     return f"HTTP {err.code}: {body[:300]}"
+
+
+def _secondary_wait_seconds(err: urllib.error.HTTPError) -> int:
+    """How long to wait after a secondary rate limit: what GitHub says, within bounds."""
+    try:
+        asked = int((err.headers or {}).get("Retry-After", ""))
+    except (TypeError, ValueError):
+        asked = 0
+    return min(SECONDARY_WAIT_MAX_SECONDS, asked or SECONDARY_WAIT_SECONDS)
 
 
 class GitHubClient:
@@ -96,7 +110,8 @@ class GitHubClient:
         if data is not None:
             headers["Content-Type"] = "application/json"
         self._check_budget()
-        for attempt in range(len(NETWORK_RETRY_DELAYS_SECONDS) + 1):
+        attempt, secondary_waits = 0, 0
+        while True:
             self.request_count += 1
             try:
                 request = urllib.request.Request(url, data=data, headers=headers)
@@ -106,6 +121,12 @@ class GitHubClient:
                 text = _describe(err)
                 lowered = text.lower()
                 if err.code in (403, 429) and "rate limit" in lowered:
+                    if "secondary rate limit" in lowered:
+                        if secondary_waits < SECONDARY_WAITS:
+                            secondary_waits += 1
+                            time.sleep(_secondary_wait_seconds(err))
+                            continue
+                        raise TransientError(text) from None
                     raise BudgetExhausted(text) from None
                 if err.code in (502, 503, 504):
                     # Almost always a query that ran past GitHub's execution
@@ -118,12 +139,12 @@ class GitHubClient:
                 # connection that drops halfway through the answer.
                 if attempt < len(NETWORK_RETRY_DELAYS_SECONDS):
                     time.sleep(NETWORK_RETRY_DELAYS_SECONDS[attempt])
+                    attempt += 1
                     continue
                 raise TransientError(f"network error: {err}") from None
             if self.pause_seconds:
                 time.sleep(self.pause_seconds)
             return body
-        raise TransientError("unreachable")  # pragma: no cover - loop always returns or raises
 
     # -- GraphQL -----------------------------------------------------------
 

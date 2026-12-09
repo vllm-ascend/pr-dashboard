@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import http.client
+import io
 import json
 import unittest
 import urllib.error
@@ -107,6 +108,35 @@ class GraphqlTest(unittest.TestCase):
             self.assertEqual(client.graphql("{ repository { name } }"), {})
         self.assertEqual(outcomes, [])
         self.assertEqual([call.args for call in sleep.call_args_list], [(5,), (20,)])
+
+    def test_a_secondary_rate_limit_is_waited_out(self):
+        client = GitHubClient("token", "owner", "repo", pause_seconds=0)
+        limited = urllib.error.HTTPError("https://api.github.com/graphql", 403, "Forbidden", {"Retry-After": "7"}, io.StringIO('{"message": "You have exceeded a secondary rate limit."}'))
+        fine = mock.MagicMock()
+        fine.__enter__.return_value = fine
+        fine.read.return_value = b'{"data": {"repository": {}}}'
+        outcomes = [limited, limited, fine]
+
+        def opening(request, timeout):
+            outcome = outcomes.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        with mock.patch("urllib.request.urlopen", opening), mock.patch("time.sleep") as sleep:
+            self.assertEqual(client.graphql("{ repository { name } }"), {"repository": {}})
+        self.assertEqual((outcomes, [call.args for call in sleep.call_args_list]), ([], [(7,), (7,)]))
+
+    def test_a_secondary_rate_limit_that_does_not_lift_ends_the_request(self):
+        client = GitHubClient("token", "owner", "repo", pause_seconds=0)
+        limited = urllib.error.HTTPError("https://api.github.com/graphql", 403, "Forbidden", {}, io.StringIO('{"message": "You have exceeded a secondary rate limit."}'))
+
+        def opening(request, timeout):
+            raise limited
+
+        with mock.patch("urllib.request.urlopen", opening), mock.patch("time.sleep") as sleep, self.assertRaises(TransientError):
+            client.graphql("{ repository { name } }")
+        self.assertEqual([call.args for call in sleep.call_args_list], [(30,)] * 3)
 
     def test_an_answer_that_is_not_an_object_is_retried_later(self):
         client = GitHubClient("token", "owner", "repo", pause_seconds=0)
