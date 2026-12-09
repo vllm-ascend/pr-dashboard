@@ -9,11 +9,11 @@ name: Collect
 
 on:
   schedule:
-    # Three times an hour, none of them near the top of the hour, when
-    # GitHub is busiest and delivers scheduled events late or not at all.
-    # More than one chance is needed for one collection an hour; the job
-    # itself keeps the cadence (see the "due" step below).
-    - cron: "18,32,46 * * * *"
+    # Every two hours, three times in that hour and none of them near the
+    # top of the hour, when GitHub is busiest and delivers scheduled events
+    # late or not at all. More than one chance is needed for one collection;
+    # the job itself keeps the cadence (see the "due" step below).
+    - cron: "18,32,46 2-23/2 * * *"
   workflow_dispatch:
     inputs:
       rebuild:
@@ -61,12 +61,12 @@ jobs:
           fi
 
       # A scheduled run collects only when the last collection is older than
-      # this; the other two of the hour end here, without asking GitHub for anything.
+      # this; the other two tries of the hour end here, without asking GitHub for anything.
       - name: Is a collection due
         id: due
         if: github.event_name == 'schedule'
         env:
-          MINUTES: 55
+          MINUTES: 110
         run: |
           set -euo pipefail
           python3 - <<'PY' >> "$GITHUB_OUTPUT"

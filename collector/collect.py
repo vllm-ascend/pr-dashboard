@@ -49,7 +49,7 @@ OUT_SUMMARY = "summary.json"
 OUT_PRS = "prs.json"
 OUT_ISSUES = "issues.json"
 # How often the workflow runs; shown on the page next to the generation time.
-CADENCE_HOURS = 1
+CADENCE_HOURS = 2
 # An open PR outside the counted set only feeds the review history, so it is
 # re-read when it changed, or at least this often.
 OUT_OF_SCOPE_REFRESH_MS = 7 * 24 * model.MS_PER_HOUR
