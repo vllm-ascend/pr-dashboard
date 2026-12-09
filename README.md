@@ -1,8 +1,8 @@
 # vLLM Ascend PR看板
 
-<https://wangxiyuan.github.io/vllm-ascend-pr-dashboard/>
+<https://vllm-ascend.github.io/pr-dashboard/>
 
-vllm-ascend 的 PR 积压、每个 PR 待谁批准，以及 codeowner 和 maintainer 的响应情况。
+vllm-ascend 的 PR 积压、每个 PR 待谁批准，codeowner 和 maintainer 的响应情况，以及 issue 的积压和响应情况。
 只统计 open、非 draft、无合并冲突、创建不超过 90 天的 PR；owner 批准情况按仓库合并门禁的规则计算。
 
 `collector/` 每 2 小时从 GitHub 采集一次，结果写到 `data` 分支，再由 GitHub Pages 发布；采集和发布是两个独立的工作流。

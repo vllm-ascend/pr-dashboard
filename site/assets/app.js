@@ -5,7 +5,7 @@
 
   var HOUR = 3600000, DAY = 86400000;
   var REPO = 'https://github.com/vllm-project/vllm-ascend';
-  var BOARD = 'https://github.com/wangxiyuan/vllm-ascend-pr-dashboard';
+  var BOARD = 'https://github.com/vllm-ascend/pr-dashboard';
   var ACTIONS_URL = BOARD + '/actions';
   // 连续两个采集周期都没有新数据才提示可能过期：每轮要跑十几分钟，定时任务本身也可能被 GitHub 延迟，偶尔漏一轮不算异常
   var STALE_AFTER_CYCLES = 3;
